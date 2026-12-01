@@ -38,8 +38,10 @@ A reproducible foundation for futsal computer vision research, with source
 registration, read-only auditing and curriculum dataset preparation. The first
 experiment targets one detector for ball, four athlete classes and twenty court
 landmarks. Audited smoke, real-data pilot and scientific curriculum profiles are
-implemented. The server pilot and scientific campaign require execution evidence;
-sports statistics remain subsequent work.
+implemented. The server pilot and scientific campaign require execution evidence.
+
+`measureTrackDistance` estimates [observed athlete track distances](docs/trackDistance.md)
+from sealed tracking and homography evaluations on own validation clips.
 
 ## Development
 

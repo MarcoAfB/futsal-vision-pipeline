@@ -34,6 +34,11 @@ def addResearchCommands(commands):
     homography.add_argument("--courtLength", type=float, help="Court length in metres for every match.")
     homography.add_argument("--courtWidth", type=float, help="Court width in metres for every match.")
 
+    distance = commands.add_parser("measureTrackDistance", help="Measure observed athlete track distances from sealed validation evidence.")
+    for name in ("trackingDir", "homographyEvaluationDir", "outputDir"):
+        distance.add_argument(f"--{name}", type=Path, required=True)
+    distance.add_argument("--condition", required=True)
+
     teamFeatures = commands.add_parser("extractTeamFeatures",
                                        help="Embed torso crops of sealed generic player validation detections.")
     detections = teamFeatures.add_mutually_exclusive_group(required=True)
@@ -115,6 +120,14 @@ def handleResearchCommand(arguments):
         path = renderReport(arguments.outputDir)
         print(f"Homography evaluation: {result['status']}; report: {path}")
         return 0 if result["status"] == "completed" else 1
+    if arguments.command == "measureTrackDistance":
+        from futsal.evaluation.trackDistance import measureTrackDistance
+
+        measureTrackDistance(arguments.trackingDir, arguments.condition,
+                             arguments.homographyEvaluationDir, arguments.outputDir)
+        path = renderReport(arguments.outputDir)
+        print(f"Track distances: {path}")
+        return 0
     if arguments.command == "extractTeamFeatures":
         from futsal.evaluation.teamFeatureRun import extractTeamFeatures
 

@@ -404,6 +404,10 @@ def renderReport(evaluationDir, outputDir=None):
         from futsal.reporting.trackingReport import renderTrackingReport
 
         return renderTrackingReport(source, outputDir)
+    if state.get("kind") == "trackDistance":
+        from futsal.reporting.trackDistanceReport import renderTrackDistanceReport
+
+        return renderTrackDistanceReport(source, state, contract, outputDir)
     if state.get("kind") == "courtTrainingComparison":
         from futsal.reporting.courtComparisonReport import renderCourtComparison
 

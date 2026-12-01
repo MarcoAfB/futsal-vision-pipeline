@@ -1,0 +1,87 @@
+import shutil
+from pathlib import Path
+
+from futsal.datasets.datasetFiles import readJson, stagedDirectory, writeJson
+from futsal.evaluation.evaluationData import validateResearchOutput
+from futsal.reporting.report import atomicWrite
+from futsal.reporting.researchReport import markdownTable, verifyEvaluation
+from futsal.training.trainingRun import fileEvidence, utcNow
+
+coverageHeaders = ["Tracking frames", "Verified homographies", "Minimal", "Rejected", "Missing",
+                   "Frames with a position", "Positions / observations", "Measured tracks / total",
+                   "Measured steps"]
+
+
+def coverageValues(row):
+    counts = row["counts"]
+    measured = counts.get("measuredTracks", 0)
+    tracks = counts.get("tracks", 0)
+    return [counts.get(key, 0) for key in ("trackingFrames", "verifiedFrames", "minimalFrames",
+                                            "rejectedFrames", "missingHomographyFrames", "framesWithPosition")] + [
+        f"{counts.get('validPositions', 0)} / {counts.get('observations', 0)}",
+        f"{measured} / {tracks}" if measured else f"Unavailable (0 / {tracks})", counts.get("measuredSteps", 0),
+    ]
+
+
+def distanceMarkdown(summary, state):
+    tracking, homography = (state["inputs"][key] for key in ("tracking", "homography"))
+    method = state["method"]
+    lines = ["# Observed athlete track distance", "",
+             f"Own validation. Tracker condition `{tracking['conditionId']}`.", "",
+             f"Tracking contract `{tracking['contractId']}`. Homography contract `{homography['contractId']}`.", "",
+             f"The confidence threshold is {method['operationalConfidence']}. The bottom centre of each athlete box "
+             f"uses the frame's verified predicted homography. Positions outside the court plus a "
+             f"{method['courtMarginMeters']} m margin are excluded. Distances sum steps between valid positions "
+             "in consecutive frames of the same segment and track.", "",
+             "These exploratory distances describe local tracker trajectories. Box and projection jitter can inflate "
+             "the summed distance. Segments with pending cut review may contain unmarked camera cuts.", "",
+             "## Coverage by match", ""]
+    lines += markdownTable(["Match", "Cut review", "Court dimensions (m)", "Dimensions source", *coverageHeaders], [
+        [matchId, ", ".join(row["cutStatuses"]),
+         f"{row['courtDimensions']['length']:g} x {row['courtDimensions']['width']:g}", row["dimensionSource"],
+         *coverageValues(row)] for matchId, row in summary["byMatch"].items()
+    ])
+    lines += ["## Coverage by segment", ""]
+    lines += markdownTable(["Match", "Segment", "Cut review", *coverageHeaders], [
+        [row["matchId"], row["segmentId"], row["internalCutsStatus"], *coverageValues(row)]
+        for row in summary["bySegment"]
+    ])
+    lines += ["## Excluded athlete positions", ""]
+    lines += markdownTable(["Match", "Segment", "Reason", "Observations"], [
+        [row["matchId"], row["segmentId"], reason, count]
+        for row in summary["bySegment"] for reason, count in row["positionExclusions"].items()
+    ])
+    lines += ["## Evidence", "", "- [Track distances](evidence/trackDistances.csv)",
+              "- [Positions and steps](evidence/positions.csv)", "- [Coverage summary](evidence/summary.json)",
+              "- [Evaluation metadata](evaluation.json)", "- [Evidence contract](evaluationContract.json)", "",
+              "A blank distance means no step could be measured. Zero represents a measured trajectory with no "
+              "displacement. Track position coverage divides valid positions by the inclusive span from the first "
+              "to the last qualifying detection.", ""]
+    return "\n".join(lines)
+
+
+def writeTrackDistanceReport(root, text, state, contract):
+    path = root / "report.md"
+    if path.exists() or (root / "reportState.json").exists():
+        raise ValueError("Report output must be new; regenerate into a separate directory.")
+    atomicWrite(path, text)
+    writeJson(root / "reportState.json", {"schemaVersion": 1, "status": "completed", "endedAt": utcNow(),
+              "purpose": state["purpose"], "selection": state["selection"], "evaluationStatus": state["status"],
+              "evaluationContractId": contract["contractId"], "artifacts": [fileEvidence(path, root)]})
+
+
+def renderTrackDistanceReport(source, state, contract, outputDir=None):
+    text = distanceMarkdown(readJson(source / "evidence/summary.json"), state)
+    if outputDir is None:
+        writeTrackDistanceReport(source, text, state, contract)
+        return source / "report.md"
+
+    inputDirs = [Path(item["directory"]) for item in state["inputs"].values()]
+    output = validateResearchOutput(outputDir, [source, *inputDirs])
+    with stagedDirectory(output, source, inputDirs) as stage:
+        shutil.copytree(source / "evidence", stage / "evidence")
+        for name in ("evaluation.json", "evaluationContract.json"):
+            shutil.copyfile(source / name, stage / name)
+        verifyEvaluation(stage)
+        writeTrackDistanceReport(stage, text, state, contract)
+    return output / "report.md"

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from futsal.cli import main
 from futsal.datasets.datasetFiles import readJson, writeJson
 from futsal.evaluation.evaluationData import readJsonLines, writeJsonLines
 from futsal.evaluation.evaluationRun import sealEvaluation
@@ -80,11 +81,12 @@ def csvRows(path):
         return list(csv.DictReader(stream))
 
 
-def testSealedTrackDistanceMeasuresEachFragment(distanceInputs, tmp_path):
+def testTrackDistanceCliMeasuresEachFragmentAndReplaysReport(distanceInputs, tmp_path):
     tracking, geometry = distanceInputs
-    output = tmp_path / "output"
-    measureTrackDistance(tracking, "player_botsort", geometry, output)
-    state, _ = verifyEvaluation(output)
+    output, replay = tmp_path / "output", tmp_path / "replay"
+    assert main(["measureTrackDistance", "--trackingDir", str(tracking), "--condition", "player_botsort",
+                 "--homographyEvaluationDir", str(geometry), "--outputDir", str(output)]) == 0
+    state, contract = verifyEvaluation(output)
     assert state["testEvaluated"] is False
     assert state["inputs"]["tracking"]["conditionId"] == "player_botsort"
     assert state["method"]["operationalConfidence"] == 0.25
@@ -109,6 +111,9 @@ def testSealedTrackDistanceMeasuresEachFragment(distanceInputs, tmp_path):
     assert summary["counts"]["trackingFrames"] == 11 and summary["counts"]["missingHomographyFrames"] == 1
     assert summary["counts"]["measuredTracks"] == 3 and summary["dimensionSource"] == "nominalDefault"
     assert summary["positionExclusions"]["footClipped"] == 1
+    assert main(["reportRun", "--evaluationDir", str(output), "--outputDir", str(replay)]) == 0
+    assert verifyEvaluation(replay)[1] == contract
+    assert (output / "report.md").read_bytes() == (replay / "report.md").read_bytes()
 
 
 def testTrackDistanceRejectsDetectorOnlyAndChangedEvidence(distanceInputs, tmp_path):
