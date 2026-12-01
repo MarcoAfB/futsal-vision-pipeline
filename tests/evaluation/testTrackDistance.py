@@ -1,4 +1,19 @@
-from futsal.evaluation.trackDistance import projectPositions
+import csv
+from pathlib import Path
+
+import pytest
+
+from futsal.datasets.datasetFiles import readJson, writeJson
+from futsal.evaluation.evaluationData import readJsonLines, writeJsonLines
+from futsal.evaluation.evaluationRun import sealEvaluation
+from futsal.evaluation.trackDistance import measureTrackDistance, projectPositions
+from futsal.reporting.researchReport import verifyEvaluation
+
+
+def reference(frame):
+    return {"recordId": f"video:{frame}", "imageSha256": f"image-{frame}", "frameIndex": frame,
+            "segmentId": "first" if frame < 9 else "second", "sourceId": "video", "matchId": "match01",
+            "dimensions": [100, 100], "targets": []}
 
 
 def player(trackId, x, y, confidence=0.25):
@@ -8,6 +23,120 @@ def player(trackId, x, y, confidence=0.25):
 
 def homography(status="verified", matrix=None):
     return {"status": status, "courtToImage": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] if matrix is None else matrix}
+
+
+@pytest.fixture
+def distanceInputs(tmp_path, monkeypatch):
+    monkeypatch.setattr("futsal.evaluation.trackDistance.snapshotCode", lambda _: {"files": []})
+    tracking, geometry = tmp_path / "tracking", tmp_path / "homography"
+    references = [reference(frame) for frame in range(11)]
+    detections = [
+        [player(1, 2, 4), player(2, 9, 8), {**player(9, 2, 4), "classId": 1, "className": "ball"}],
+        [player(1, 5, 8), player(2, 9, 8)],
+        [player(1, 10, 8)],
+        [player(1, 14, 9)],
+        [player(1, 16, 9, confidence=0.24)],
+        [player(1, 18, 9)],
+        [player(1, 19, 9)],
+        [player(1, 20, 9)],
+        [player(1, 20, 100), player(3, 8, 10)],
+        [player(1, 20, 9), player(3, 11, 14)],
+        [player(1, 20, 11)],
+    ]
+    selection = {"classes": ["player", "ball"], "taskId": "ballPlayer", "references": references,
+                 "segments": [{"segmentId": name, "matchId": "match01", "internalCutsStatus": "pending"}
+                              for name in ("first", "second")]}
+    conditions = []
+    for condition, tracker in (("player_botsort", "botsort"), ("player_detector", "detector")):
+        path = Path("evidence/conditions") / condition
+        (tracking / path).mkdir(parents=True)
+        predictions = [{**ref, "detections": items if tracker == "botsort" else [
+            {key: value for key, value in item.items() if key != "trackId"} for item in items]}
+            for ref, items in zip(references, detections, strict=True)]
+        writeJsonLines(tracking / path / "predictions.jsonl", predictions)
+        conditions.append({"conditionId": condition, "tracker": tracker, "status": "completed",
+                           "label": "player", "evidenceDirectory": path.as_posix()})
+    writeJson(tracking / "evidence/selection.json", selection)
+    sealEvaluation(tracking, {"kind": "trackingComparison", "status": "completed", "testEvaluated": False,
+                              "selectionEvidence": selection, "campaignId": "campaign", "conditions": conditions,
+                              "models": {"player": {"checkpointSha256": "checkpoint"}},
+                              "protocol": {"detectorConfidence": 0.1, "operationalConfidence": 0.25,
+                                           "maxDetections": 300}})
+
+    (geometry / "evidence").mkdir(parents=True)
+    statuses = {6: "minimal", 7: "rejected"}
+    rows = [{**ref, "prediction": homography(statuses.get(ref["frameIndex"], "verified"))}
+            for ref in references if ref["frameIndex"] != 2]
+    writeJsonLines(geometry / "evidence/frames.jsonl", rows)
+    sealEvaluation(geometry, {"kind": "homographyEvaluation", "status": "completed", "testEvaluated": False,
+                              "configuration": {"courtMarginMeters": 2},
+                              "courtGeometry": {"defaultDimensions": {"length": 40, "width": 20},
+                                                "defaultSource": "nominalDefault", "matchDimensions": {}}})
+    return tracking, geometry
+
+
+def csvRows(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def testSealedTrackDistanceMeasuresEachFragment(distanceInputs, tmp_path):
+    tracking, geometry = distanceInputs
+    output = tmp_path / "output"
+    measureTrackDistance(tracking, "player_botsort", geometry, output)
+    state, _ = verifyEvaluation(output)
+    assert state["testEvaluated"] is False
+    assert state["inputs"]["tracking"]["conditionId"] == "player_botsort"
+    assert state["method"]["operationalConfidence"] == 0.25
+    rows = {(row["segmentId"], row["trackId"]): row for row in csvRows(output / "evidence/trackDistances.csv")}
+    assert set(rows) == {("first", "1"), ("first", "2"), ("first", "3"), ("second", "1"), ("second", "3")}
+    first = rows["first", "1"]
+    assert float(first["observedDistanceMeters"]) == 5
+    assert float(first["positionCoverage"]) == pytest.approx(4 / 9)
+    assert (first["measuredSteps"], first["fragmentCount"], first["internalCutsStatus"]) == ("1", "3", "pending")
+    assert float(rows["first", "2"]["observedDistanceMeters"]) == 0
+    assert float(rows["second", "1"]["observedDistanceMeters"]) == 2
+    assert rows["first", "3"]["observedDistanceMeters"] == rows["second", "3"]["observedDistanceMeters"] == ""
+
+    positions = {row["frameIndex"]: row for row in csvRows(output / "evidence/positions.csv")
+                 if row["trackId"] == "1"}
+    assert {frame: row["positionStatus"] for frame, row in positions.items() if row["positionStatus"] != "valid"} == {
+        "2": "missingHomography", "6": "minimalHomography", "7": "rejectedHomography", "8": "footClipped",
+    }
+    assert "4" not in positions and positions["5"]["stepDistanceMeters"] == ""
+    assert (positions["1"]["courtXMeters"], positions["1"]["courtYMeters"]) == ("5.0", "8.0")
+    summary = readJson(output / "evidence/summary.json")["byMatch"]["match01"]
+    assert summary["counts"]["trackingFrames"] == 11 and summary["counts"]["missingHomographyFrames"] == 1
+    assert summary["counts"]["measuredTracks"] == 3 and summary["dimensionSource"] == "nominalDefault"
+    assert summary["positionExclusions"]["footClipped"] == 1
+
+
+def testTrackDistanceRejectsDetectorOnlyAndChangedEvidence(distanceInputs, tmp_path):
+    tracking, geometry = distanceInputs
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="track IDs and athlete classes"):
+        measureTrackDistance(tracking, "player_detector", geometry, output)
+    path = geometry / "evidence/frames.jsonl"
+    path.write_bytes(path.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="Evidence|evidence|size"):
+        measureTrackDistance(tracking, "player_botsort", geometry, output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(("field", "value"), [("imageSha256", "changed"), ("matchId", "wrongMatch"),
+                                              ("sourceId", "wrongVideo"), ("frameIndex", 30),
+                                              ("dimensions", [120, 100])])
+def testTrackDistanceRefusesIncompatibleFrames(distanceInputs, tmp_path, field, value):
+    tracking, geometry = distanceInputs
+    path = geometry / "evidence/frames.jsonl"
+    rows = readJsonLines(path)
+    rows[0][field] = value
+    writeJsonLines(path, rows)
+    sealEvaluation(geometry, readJson(geometry / "evaluation.json"))
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="frames disagree for video:0"):
+        measureTrackDistance(tracking, "player_botsort", geometry, output)
+    assert not output.exists()
 
 
 def testTrackDistanceValidatesCourtBoundsAndProjection():

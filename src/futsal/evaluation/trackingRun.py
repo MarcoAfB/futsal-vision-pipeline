@@ -34,6 +34,11 @@ def sealedTrackingCondition(trackingDir, conditionId):
 
     References come from the sealed selection, so they carry matchId, imageSha256 and segmentId.
     """
+    identity, selection, predictions, _ = sealedTrackingEvidence(trackingDir, conditionId)
+    return identity, selection["references"], predictions
+
+
+def sealedTrackingEvidence(trackingDir, conditionId):
     from futsal.evaluation.trackingMetrics import validateTrackedPredictions
     from futsal.reporting.researchReport import verifyEvaluation
 
@@ -60,7 +65,7 @@ def sealedTrackingCondition(trackingDir, conditionId):
                 "conditionId": conditionId, "tracker": condition["tracker"], "tracked": tracked,
                 "taskId": selection["taskId"], "classes": selection["classes"],
                 "checkpointSha256": model["checkpointSha256"], "recordCount": len(predictions)}
-    return identity, selection["references"], predictions
+    return identity, selection, predictions, state["protocol"]
 
 
 def scoreCondition(state, evidence, tracker):

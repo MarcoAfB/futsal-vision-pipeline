@@ -1,11 +1,40 @@
 import math
+from collections import Counter, defaultdict
+from pathlib import Path
 
 import numpy as np
 
+from futsal.datasets.datasetFiles import stagedDirectory, writeJson
+from futsal.evaluation.evaluationData import readJsonLines, validateResearchOutput
+from futsal.evaluation.evaluationRun import sealEvaluation
+from futsal.evaluation.homographyMetrics import athleteClasses
+from futsal.evaluation.trackingRun import sealedTrackingEvidence
 from futsal.geometry.courtProjection import groundPoints, imageToCourt, insideCourt
+from futsal.reporting.researchReport import verifyEvaluation, writeCsv
+from futsal.training.trainingRun import snapshotCode, utcNow
 
+frameIdentity = ("imageSha256", "matchId", "sourceId", "frameIndex", "dimensions")
 bottomBorderTolerancePixels = 0.5
 trackFields = ("matchId", "sourceId", "segmentId", "internalCutsStatus", "trackId")
+positionFields = (*trackFields, "recordId",
+                  "frameIndex", "className", "confidence", "positionStatus", "courtXMeters",
+                  "courtYMeters", "fragmentIndex", "stepDistanceMeters")
+distanceFields = (*trackFields, "startFrame",
+                  "endFrame", "spanFrames", "observations", "validPositions", "fragmentCount",
+                  "measuredSteps", "positionCoverage", "observedDistanceMeters")
+
+
+def alignedHomographies(references, rows):
+    byRecord = {row["recordId"]: row for row in rows}
+    if len(byRecord) != len(rows) or len({row["recordId"] for row in references}) != len(references):
+        raise ValueError("Tracking and homography records must each have unique record IDs.")
+    aligned = [byRecord.get(row["recordId"]) for row in references]
+    if not any(row is not None for row in aligned):
+        raise ValueError("Tracking and homography have no common validation frames.")
+    for reference, row in zip(references, aligned, strict=True):
+        if row is not None and any(row[key] != reference[key] for key in frameIdentity):
+            raise ValueError(f"Tracking and homography frames disagree for {reference['recordId']}.")
+    return aligned
 
 
 def projectPositions(boxes, prediction, height, court, margin):
@@ -63,3 +92,97 @@ def measureTrajectory(observations):
             "validPositions": validPositions, "fragmentCount": fragments, "measuredSteps": len(steps),
             "positionCoverage": validPositions / span,
             "observedDistanceMeters": math.fsum(steps) if steps else None}
+
+
+def measureTrajectories(selection, predictions, homographies, geometry, margin, confidence):
+    segments = {row["segmentId"]: {**row, "counts": Counter(), "positionExclusions": Counter()}
+                for row in selection["segments"]}
+    tracks = defaultdict(list)
+    for ref, tracked, homography in zip(selection["references"], predictions, homographies, strict=True):
+        segment = segments[ref["segmentId"]]
+        counts = segment["counts"]
+        prediction = None if homography is None else homography["prediction"]
+        counts["trackingFrames"] += 1
+        counts["missingHomographyFrames" if prediction is None else f"{prediction['status']}Frames"] += 1
+        detections = [item for item in tracked["detections"]
+                      if item["className"] in athleteClasses and item["confidence"] >= confidence]
+        court = geometry["matchDimensions"].get(ref["matchId"], geometry["defaultDimensions"])
+        positions = projectPositions([item["box"] for item in detections], prediction, ref["dimensions"][1],
+                                     court, margin)
+        counts["observations"] += len(detections)
+        counts["framesWithPosition"] += any(status == "valid" for status, _ in positions)
+        for detection, (status, point) in zip(detections, positions, strict=True):
+            x, y = point if point is not None else (None, None)
+            if status == "valid":
+                counts["validPositions"] += 1
+            else:
+                segment["positionExclusions"][status] += 1
+            tracks[(ref["segmentId"], detection["trackId"])].append({
+                **{key: ref[key] for key in ("recordId", "matchId", "sourceId", "segmentId", "frameIndex")},
+                **{key: detection[key] for key in ("trackId", "className", "confidence")},
+                "internalCutsStatus": segment["internalCutsStatus"], "positionStatus": status,
+                "courtXMeters": x, "courtYMeters": y,
+            })
+
+    observations, distances = [], []
+    for (segmentId, _), track in sorted(tracks.items()):
+        distance = measureTrajectory(track)
+        observations.extend(track)
+        distances.append(distance)
+        counts = segments[segmentId]["counts"]
+        counts["tracks"] += 1
+        counts["measuredTracks"] += distance["observedDistanceMeters"] is not None
+        counts["measuredSteps"] += distance["measuredSteps"]
+    return observations, distances, coverageSummary(segments, geometry)
+
+
+def coverageSummary(segments, geometry):
+    matches = {}
+    for segment in segments.values():
+        matchId = segment["matchId"]
+        if matchId not in matches:
+            dimensions = geometry["matchDimensions"].get(matchId)
+            matches[matchId] = {"counts": Counter(), "positionExclusions": Counter(),
+                                "cutStatuses": set(), "courtDimensions": dimensions or geometry["defaultDimensions"],
+                                "dimensionSource": "matchConfig" if dimensions else geometry["defaultSource"]}
+        match = matches[matchId]
+        match["counts"].update(segment["counts"])
+        match["positionExclusions"].update(segment["positionExclusions"])
+        match["cutStatuses"].add(segment["internalCutsStatus"])
+    for match in matches.values():
+        match["cutStatuses"] = sorted(match["cutStatuses"])
+    return {"byMatch": matches, "bySegment": list(segments.values())}
+
+
+def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, outputDir):
+    startedAt = utcNow()
+    trackingDir, homographyDir = Path(trackingDir).resolve(), Path(homographyEvaluationDir).resolve()
+    outputDir = validateResearchOutput(outputDir, [trackingDir, homographyDir])
+    tracking, selected, predictions, protocol = sealedTrackingEvidence(trackingDir, condition)
+    if not tracking["tracked"] or not athleteClasses.intersection(tracking["classes"]):
+        raise ValueError("Track distance requires a tracker condition with track IDs and athlete classes.")
+    homography, seal = verifyEvaluation(homographyDir)
+    if (homography.get("kind") != "homographyEvaluation" or homography["status"] != "completed"
+            or homography.get("testEvaluated") is not False):
+        raise ValueError("Track distance requires a completed validation-only homography evaluation.")
+    aligned = alignedHomographies(selected["references"], readJsonLines(homographyDir / "evidence/frames.jsonl"))
+    geometry = homography["courtGeometry"]
+    margin = homography["configuration"]["courtMarginMeters"]
+    confidence = protocol["operationalConfidence"]
+    positions, distances, summary = measureTrajectories(selected, predictions, aligned, geometry, margin, confidence)
+    state = {"schemaVersion": 1, "kind": "trackDistance", "status": "completed", "startedAt": startedAt,
+             "purpose": "observedTrackDistance", "selection": "sealedValidation", "testEvaluated": False,
+             "inputs": {"tracking": tracking, "homography": {"directory": str(homographyDir),
+                         "contractId": seal["contractId"], "evaluationSha256": seal["evaluationSha256"]}},
+             "method": {"operationalConfidence": confidence, "homographyStatus": "verified",
+                        "courtMarginMeters": margin, "bottomBorderTolerancePixels": bottomBorderTolerancePixels,
+                        "frameStep": 1}}
+    with stagedDirectory(outputDir, trackingDir, [homographyDir]) as stage:
+        evidence = stage / "evidence"
+        evidence.mkdir()
+        state["code"] = snapshotCode(evidence)
+        writeCsv(evidence / "positions.csv", positions, positionFields)
+        writeCsv(evidence / "trackDistances.csv", distances, distanceFields)
+        writeJson(evidence / "summary.json", summary)
+        sealEvaluation(stage, state)
+    return state
