@@ -1,12 +1,24 @@
 import math
+import os
 import re
+import shutil
+import subprocess
+import sys
+import traceback
 from collections import Counter
 from pathlib import Path
 
-from futsal.datasets.mediaStore import readBindings, resolveAsset
-from futsal.evaluation.evaluationData import readJsonLines
+from futsal.datasets.datasetFiles import hashJson, readJson, writeJson
+from futsal.datasets.mediaStore import protectMediaOutput, readBindings, resolveAsset
+from futsal.evaluation.costMetrics import detectorSummary
+from futsal.evaluation.evaluationData import readJsonLines, validateResearchOutput
+from futsal.evaluation.evaluationRun import saveEvaluation, sealEvaluation
+from futsal.evaluation.homographyRun import loadHomographyConfig
+from futsal.geometry.courtModel import loadCourtGeometry, matchCourt
 from futsal.inventory.catalog import hashFile, readYaml, resolveSourcePath
-from futsal.reporting.researchReport import verifyEvaluation
+from futsal.reporting.researchReport import verifyEvaluation, writeCsv
+from futsal.training.trainingEnvironment import inspectEnvironment
+from futsal.training.trainingRun import snapshotCode, utcNow
 
 precisionNames = ("fp32", "fp16")
 frameIdentity = ("matchId", "sourceId", "frameIndex", "imageSha256", "dimensions")
@@ -132,3 +144,192 @@ def cohortImages(mediaStoreDir, cohort):
             raise ValueError(f"Validation image integrity mismatch: {row['recordId']}.")
         images.append(str(path))
     return images
+
+
+def gpuSnapshot(device):
+    """Read the requested GPU state and every other compute process that shares it."""
+    if device == "cpu":
+        return None
+    query = ["nvidia-smi", "-i", device, "--format=csv,noheader,nounits"]
+    gpu = subprocess.run([*query, "--query-gpu=name,temperature.gpu,clocks.sm,clocks.mem,power.draw,"
+                          "utilization.gpu,memory.used"], capture_output=True, text=True, timeout=30, check=True)
+    apps = subprocess.run([*query, "--query-compute-apps=pid,process_name,used_memory"],
+                          capture_output=True, text=True, timeout=30, check=True)
+    others = [line.strip() for line in apps.stdout.splitlines()
+              if line.strip() and line.split(",")[0].strip() != str(os.getpid())]
+    return {"readAt": utcNow(), "gpu": gpu.stdout.strip(), "otherProcesses": others}
+
+
+def requireIdleGpu(snapshot):
+    if snapshot and snapshot["otherProcesses"]:
+        raise ValueError(f"The GPU is shared with other processes {snapshot['otherProcesses']}; timings would be invalid.")
+
+
+def launchCostWorker(requestPath):
+    root = requestPath.parent
+    with (root / "console.log").open("w", encoding="utf-8") as stream:
+        result = subprocess.run([sys.executable, "-m", "futsal.evaluation.costWorker", "--request", str(requestPath)],
+                                stdout=stream, stderr=subprocess.STDOUT, check=False)
+    state = readJson(root / "worker.json") if (root / "worker.json").is_file() else {
+        "status": "failed", "frames": 0, "error": f"Worker exited without state: {result.returncode}."}
+    if result.returncode and state["status"] == "completed":
+        state.update(status="failed", error=f"Worker exited with code {result.returncode}.")
+    return state
+
+
+def detectorConditions(config):
+    names = list(config["configurations"])
+    conditions = []
+    for repetition in range(1, config["repetitions"] + 1):
+        shift = (repetition - 1) % len(names)
+        for name in names[shift:] + names[:shift]:
+            for precision in config["precisions"]:
+                conditionId = f"r{repetition}_{name}_{precision}"
+                conditions.append({"conditionId": conditionId, "stage": "detector", "configuration": name,
+                                   "precision": precision, "repetition": repetition,
+                                   "evidenceDirectory": f"evidence/conditions/{conditionId}"})
+    return conditions
+
+
+def workerConfig(config):
+    keys = ("imgsz", "rect", "detectorConfidence", "maxDetections", "warmupFrames", "seed", "numThreads",
+            "retainedConfidence")
+    return {key: config[key] for key in keys}
+
+
+def detectorRequest(state, condition, inputs):
+    components = [{"label": label, "checkpoint": state["components"][label]["checkpointPath"],
+                   "checkpointSha256": state["components"][label]["checkpointSha256"],
+                   "classNames": state["components"][label]["classes"]}
+                  for label in state["protocol"]["configurations"][condition["configuration"]]]
+    return {"mode": "detector", "config": workerConfig(state["protocol"]), "device": state["requestedDevice"],
+            "precision": condition["precision"], "components": components, "references": inputs["cohort"],
+            "images": inputs["images"], "courts": inputs["courts"], "pointConfidence": inputs["pointConfidence"],
+            "savePredictions": condition["repetition"] == 1,
+            "staticCost": condition["repetition"] == 1 and condition["precision"] == "fp32"}
+
+
+def executeCondition(root, state, condition, request):
+    work = Path(state["workDirectory"]) / condition["conditionId"]
+    work.mkdir(parents=True)
+    evidence = root / condition["evidenceDirectory"]
+    evidence.mkdir(parents=True)
+    condition["gpuBefore"] = gpuSnapshot(state["requestedDevice"])
+    requireIdleGpu(condition["gpuBefore"])
+    writeJson(work / "request.json", request)
+    try:
+        result = launchCostWorker(work / "request.json")
+    finally:
+        for name in ("worker.json", "console.log", "frames.csv", "matches.csv", "predictions.jsonl", "failure.txt"):
+            if (work / name).is_file():
+                shutil.copyfile(work / name, evidence / name)
+    condition.update(result)
+    condition["gpuAfter"] = gpuSnapshot(state["requestedDevice"])
+    if condition["status"] == "completed" and condition["frames"] != len(request["references"]):
+        raise ValueError("Worker completed with an incomplete frame count.")
+
+
+def runConditions(root, state, conditions, requestFor, progress):
+    for condition in conditions:
+        condition["status"] = "running"
+        state["conditions"].append(condition)
+        saveEvaluation(root, state)
+        progress(f"Timing {condition['conditionId']}...")
+        try:
+            executeCondition(root, state, condition, requestFor(condition))
+        except Exception as error:
+            condition.update(status="failed", error=f"{type(error).__name__}: {error}")
+            folder = root / condition["evidenceDirectory"]
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        progress(f"{condition['conditionId']}: {condition['status']}")
+        saveEvaluation(root, state)
+
+
+def verifyBenchmarkInputs(components, mediaStoreDir, cohort, images):
+    for label, component in components.items():
+        if hashFile(Path(component["checkpointPath"])) != component["checkpointSha256"]:
+            raise ValueError(f"{label}: checkpoint changed during the benchmark.")
+    if cohortImages(mediaStoreDir, cohort) != images:
+        raise ValueError("Validation image bindings changed during the benchmark.")
+
+
+def writeSummary(root, state):
+    summary = detectorSummary(root, state)
+    evidence = root / "evidence"
+    writeJson(evidence / "summary.json", summary)
+    if summary["systems"]:
+        writeCsv(evidence / "summary.csv", [{key: value for key, value in row.items() if key != "repetitionMedianMs"}
+                                            for row in summary["systems"]])
+    return summary
+
+
+def benchmarkInference(evaluationSpecs, mediaStoreDir, outputDir, *, configPath="configs/evaluation/inferenceCost.yaml",
+                       runSpecs=None, device="0", progress=print):
+    config, configEvidence = loadCostConfig(configPath)
+    labels = set(config["components"])
+    evaluationDirs = parseLabelledPaths(evaluationSpecs, labels, "--evaluation")
+    if set(evaluationDirs) != labels:
+        raise ValueError(f"Supply one --evaluation for each component: {sorted(labels - set(evaluationDirs))} missing.")
+    runDirs = parseLabelledPaths(runSpecs, labels, "--runDir")
+    if device != "cpu" and not device.isdecimal():
+        raise ValueError("device must be cpu or a nonnegative CUDA device index.")
+    if device == "cpu" and "fp16" in config["precisions"]:
+        raise ValueError("fp16 timing requires a CUDA device.")
+    homography, homographyEvidence = loadHomographyConfig(config["homographyConfig"])
+    if config["retainedConfidence"] > homography["pointConfidence"]:
+        raise ValueError("retainedConfidence must not exceed the court point confidence.")
+    geometry = loadCourtGeometry(config["courtGeometryConfig"])
+    mediaStoreDir = Path(mediaStoreDir).resolve()
+    roots = [mediaStoreDir, *evaluationDirs.values(), *runDirs.values()]
+    protectedPaths = [Path(configPath), *(Path(config[key]) for key in pathFields)]
+    root = validateResearchOutput(outputDir, roots, protectedPaths)
+    protectMediaOutput(root, mediaStoreDir)
+    work = root.parent / ".inferenceCostWork" / hashJson(str(root))[:16]
+    validateResearchOutput(work, [*roots, root], protectedPaths)
+    components, references, sealedPredictions = {}, {}, {}
+    for label, expected in config["components"].items():
+        components[label], references[label], sealedPredictions[label] = sealedComponent(
+            label, evaluationDirs[label], runDirs.get(label), expected)
+    cohort = commonCohort(references, config["cohort"])
+    images = cohortImages(mediaStoreDir, cohort)
+    inputs = {"cohort": cohort, "images": images, "pointConfidence": homography["pointConfidence"],
+              "courts": {matchId: matchCourt(geometry, matchId) for matchId in config["cohort"]["matches"]}}
+
+    root.mkdir(parents=True)
+    evidence = root / "evidence"
+    evidence.mkdir()
+    state = {"schemaVersion": 1, "kind": "inferenceCost", "status": "running", "startedAt": utcNow(),
+             "purpose": "inferenceCostBenchmark", "selection": "sealedValidation", "testEvaluated": False,
+             "protocol": config, "configurationEvidence": {"inferenceCost": configEvidence,
+                                                           "homography": homographyEvidence,
+                                                           "courtGeometry": geometry["evidence"]},
+             "requestedDevice": device, "components": components, "conditions": [], "workDirectory": str(work),
+             "cohort": {"frames": len(cohort), "matches": config["cohort"]["matches"],
+                        "cohortId": hashJson([row["recordId"] for row in cohort])}}
+    writeJson(evidence / "cohort.json", cohort)
+    writeJson(evidence / "components.json", components)
+    try:
+        state["environment"] = inspectEnvironment(device)
+        if not state["environment"]["ready"]:
+            raise ValueError(f"Benchmark environment is not ready: {state['environment']['findings']}")
+        state["code"] = snapshotCode(evidence)
+        saveEvaluation(root, state)
+        runConditions(root, state, detectorConditions(config),
+                      lambda condition: detectorRequest(state, condition, inputs), progress)
+        state["status"] = "completed" if all(c["status"] == "completed" for c in state["conditions"]) else "partial"
+        writeSummary(root, state)
+    except (Exception, KeyboardInterrupt) as error:
+        state.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
+                     error=f"{type(error).__name__}: {error}")
+        for condition in state["conditions"]:
+            if condition["status"] == "running":
+                condition["status"] = state["status"]
+        (evidence / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
+    finally:
+        try:
+            verifyBenchmarkInputs(components, mediaStoreDir, cohort, images)
+        except Exception as error:
+            state.update(status="failed", integrityError=f"{type(error).__name__}: {error}")
+        sealEvaluation(root, state)
+    return state

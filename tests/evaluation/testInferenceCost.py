@@ -1,3 +1,4 @@
+import csv
 import hashlib
 from pathlib import Path
 
@@ -6,16 +7,20 @@ import numpy as np
 import pytest
 import yaml
 
-from futsal.datasets.datasetFiles import writeJson
+from futsal.datasets.datasetFiles import readJson, writeJson
+from futsal.evaluation.costWorker import frameFields
 from futsal.evaluation.evaluationData import writeJsonLines
 from futsal.evaluation.evaluationRun import sealEvaluation
 from futsal.evaluation.inferenceCost import (
+    benchmarkInference,
     cohortImages,
     commonCohort,
     loadCostConfig,
+    requireIdleGpu,
     sealedComponent,
 )
 from futsal.inventory.catalog import hashFile
+from futsal.reporting.researchReport import verifyEvaluation
 
 componentClasses = {
     "unified": ("unified25", ["ball", "outfieldPlayerTeamA", "upperCornerSideA"]),
@@ -97,6 +102,78 @@ def testCohortIntersectsSealedComponentsAndResolvesImages(costInputs):
     assert [row["recordId"] for row in cohort] == [f"video:{frame}" for frame in range(5)]
     images = cohortImages(store, cohort)
     assert [hashFile(Path(path)) for path in images] == [row["imageSha256"] for row in cohort]
+
+
+@pytest.fixture
+def fakeBenchmark(costInputs, monkeypatch):
+    evaluations, store, configPath = costInputs
+    config = yaml.safe_load(configPath.read_text(encoding="utf-8"))
+    configPath.write_text(yaml.safe_dump({**config, "precisions": ["fp32"]}), encoding="utf-8")
+    requests = []
+
+    def worker(requestPath):
+        request = readJson(requestPath)
+        requests.append(request)
+        labels = [component["label"] for component in request["components"]]
+        rows = []
+        for index, reference in enumerate(request["references"]):
+            row = {"recordId": reference["recordId"], "matchId": reference["matchId"], "decodeMs": 1.0,
+                   "mergeMs": 0.5, "pointsMs": 0.5, "landmarks": 2}
+            for label in labels:
+                row.update({f"{label}Ms": 10.0 + index, f"{label}PreprocessMs": 1.0, f"{label}InferenceMs": 8.0,
+                            f"{label}PostprocessMs": 1.0, f"{label}Detections": 3})
+            row["systemMs"] = sum(row[f"{label}Ms"] for label in labels) + 1.0
+            rows.append(row)
+        with (requestPath.parent / "frames.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=frameFields(labels))
+            writer.writeheader()
+            writer.writerows(rows)
+        if request["savePredictions"]:
+            writeJsonLines(requestPath.parent / "predictions.jsonl", [
+                {"recordId": reference["recordId"], "dimensions": reference["dimensions"],
+                 "components": {label: [] for label in labels}} for reference in request["references"]])
+        state = {"status": "completed", "frames": len(rows), "peakAllocatedBytes": len(labels) * 1024 ** 2}
+        if request["staticCost"]:
+            state["staticCost"] = {label: {"parameters": 10, "gflopsSquareInput": 2.0} for label in labels}
+        writeJson(requestPath.parent / "worker.json", state)
+        return state
+
+    monkeypatch.setattr("futsal.evaluation.inferenceCost.launchCostWorker", worker)
+    monkeypatch.setattr("futsal.evaluation.inferenceCost.inspectEnvironment",
+                        lambda device: {"ready": True, "requestedDevice": device, "findings": []})
+    monkeypatch.setattr("futsal.evaluation.inferenceCost.snapshotCode", lambda directory: {"files": []})
+    return evaluations, store, configPath, requests
+
+
+def testDetectorConditionsRotateAndSummarizeEachConfiguration(fakeBenchmark, tmp_path):
+    evaluations, store, configPath, requests = fakeBenchmark
+    output = tmp_path / "output"
+    state = benchmarkInference(evaluations, store, output, configPath=configPath, device="cpu",
+                               progress=lambda message: None)
+    assert state["status"] == "completed" and verifyEvaluation(output)[0]["testEvaluated"] is False
+    assert [condition["conditionId"] for condition in state["conditions"]] == [
+        "r1_unified_fp32", "r1_detailedCourt_fp32", "r1_ballPlayerCourt_fp32", "r1_separate_fp32",
+        "r2_detailedCourt_fp32", "r2_ballPlayerCourt_fp32", "r2_separate_fp32", "r2_unified_fp32"]
+    assert [request["savePredictions"] for request in requests] == [True] * 4 + [False] * 4
+    assert [len(request["components"]) for request in requests[:4]] == [1, 2, 2, 3]
+    assert requests[0]["courts"]["match01"]["landmarks"]["upperCornerSideA"] == [0.0, 0.0]
+    systems = {row["configuration"]: row for row in readJson(output / "evidence/summary.json")["systems"]}
+    separate = systems["separate"]
+    assert (separate["passes"], separate["repetitions"], separate["frames"]) == (3, 2, 10)
+    assert separate["systemMedianMs"] == 3 * 12 + 1 and separate["fpsAtMedian"] == pytest.approx(1000 / 37)
+    assert separate["repetitionMedianMs"] == [37.0, 37.0] and separate["parameters"] == 30
+    assert separate["peakAllocatedMiB"] == 3 and systems["unified"]["systemP95Ms"] == 15
+
+
+def testGpuSharingAndIncompleteInputsStopBeforeTiming(fakeBenchmark, tmp_path):
+    evaluations, store, configPath, _ = fakeBenchmark
+    with pytest.raises(ValueError, match="shared with other processes"):
+        requireIdleGpu({"otherProcesses": ["123, python, 900"]})
+    requireIdleGpu(None)
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="one --evaluation for each component"):
+        benchmarkInference(evaluations[1:], store, output, configPath=configPath, device="cpu")
+    assert not output.exists()
 
 
 def testChangedCheckpointsCohortsAndFramesAreRefused(costInputs, tmp_path):
