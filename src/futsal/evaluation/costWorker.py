@@ -36,6 +36,18 @@ def torchDevice(device):
     return "cpu" if device == "cpu" else f"cuda:{device}"
 
 
+def startMemoryTracking(device):
+    import torch
+
+    if device == "cpu":
+        return
+    target = torchDevice(device)
+    # Memory statistics raise "Invalid device argument" until the device has an allocation.
+    torch.cuda.set_device(target)
+    torch.empty(1, device=target)
+    torch.cuda.reset_peak_memory_stats(target)
+
+
 def readImage(path, reference):
     import cv2
 
@@ -130,8 +142,7 @@ def runDetectors(request, root, state):
     import torch
 
     device = request["device"]
-    if device != "cpu":
-        torch.cuda.reset_peak_memory_stats(torchDevice(device))
+    startMemoryTracking(device)
     detectors, state["loadSeconds"] = loadDetectors(request)
     maps, clock, arguments = classMaps(request["components"]), Clock(device), predictArguments(request)
     references, images = request["references"], request["images"]
@@ -245,8 +256,7 @@ def runPostprocessing(request, root, state):
     from futsal.evaluation.evaluationData import readJsonLines
 
     device = request["device"]
-    if device != "cpu":
-        torch.cuda.reset_peak_memory_stats(torchDevice(device))
+    startMemoryTracking(device)
     encoder = None
     if request["teamAssignment"]["featureKind"] == "siglip":
         from futsal.teams.appearanceFeatures import loadSiglip
