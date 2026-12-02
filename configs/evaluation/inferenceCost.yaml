@@ -1,0 +1,52 @@
+schemaVersion: 1
+# Frozen before any timing (2026-12-01). The six checkpoints are the YOLO26m
+# components of the four-configuration quality comparison on 539 common own
+# validation frames; their sealed runValidation evaluations are the inputs.
+imgsz: 960
+# Minimal letterbox, matching the geometry of the sealed quality evaluations.
+rect: true
+detectorConfidence: 0.001
+maxDetections: 300
+# fp32 is the primary condition; fp16 has no matching quality evaluation.
+precisions: [fp32, fp16]
+warmupFrames: 50
+repetitions: 3
+seed: 42
+numThreads: 2
+# Stored detections and agreement diagnostics use this threshold. It must not
+# exceed the team crop and court point thresholds of the post-processing.
+retainedConfidence: 0.25
+agreementIou: 0.5
+cohort:
+  frames: 539
+  matches: {match01: 200, match11: 164, match12: 175}
+components:
+  unified:
+    taskId: unified25
+    checkpointSha256: 50c6447891180730575e52ec8199fb6f609351a0a03024ed2ac1f2282226f7c2
+  detailed:
+    taskId: detailedObjects
+    checkpointSha256: c2aa54c3be5489f5588daa3ea098a77c9244ceb148258333637d7001eb2a9f41
+  ballPlayer:
+    taskId: ballPlayer
+    checkpointSha256: 215142480f961f28d90dc9f9849dc07edf43e5b09cefaec64448cdbfbebade81
+  ball:
+    taskId: ballOnly
+    checkpointSha256: f9cd2dcf24039530ea67715e6eafaa0a658fef2f52ec8709acff10ed58dd631c
+  player:
+    taskId: playerOnly
+    checkpointSha256: ef634609acd75ef248b3090ea46d7bb92a299e77a5597fb631f5d34744bf7d95
+  court:
+    taskId: courtPoints
+    checkpointSha256: c53d8ebdbc1ccabfae54c1f95b1c7af2113e6d9e85458c245211c63867d06a6f
+configurations:
+  unified: [unified]
+  detailedCourt: [detailed, court]
+  ballPlayerCourt: [ballPlayer, court]
+  separate: [ball, player, court]
+# Configurations whose generic player detections need team and role recovery.
+teamRecovery: [ballPlayerCourt, separate]
+teamFeaturesConfig: configs/evaluation/teamFeatures.yaml
+teamAssignmentConfig: configs/evaluation/teamAssignment.yaml
+homographyConfig: configs/evaluation/homography.yaml
+courtGeometryConfig: configs/courtGeometry.yaml
