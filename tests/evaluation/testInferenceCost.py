@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from futsal.datasets.datasetFiles import readJson, writeJson
-from futsal.evaluation.costWorker import frameFields
+from futsal.evaluation.costWorker import frameFields, postFields
 from futsal.evaluation.evaluationData import writeJsonLines
 from futsal.evaluation.evaluationRun import sealEvaluation
 from futsal.evaluation.inferenceCost import (
@@ -111,9 +111,27 @@ def fakeBenchmark(costInputs, monkeypatch):
     configPath.write_text(yaml.safe_dump({**config, "precisions": ["fp32"]}), encoding="utf-8")
     requests = []
 
+    def postprocessWorker(requestPath, request):
+        frames = [{"recordId": reference["recordId"], "matchId": reference["matchId"], "crops": 2, "cropMs": 1.0,
+                   "embeddingMs": 4.0, "homographyMs": 2.0 + index, "landmarks": 4, "homographyStatus": "verified"}
+                  for index, reference in enumerate(request["references"])]
+        matches = [{"matchId": "match01", "crops": 6, "clusteringMs": 30.0},
+                   {"matchId": "match11", "crops": 4, "clusteringMs": 20.0}]
+        for name, rows, fields in (("frames.csv", frames, postFields),
+                                   ("matches.csv", matches, ["matchId", "crops", "clusteringMs"])):
+            with (requestPath.parent / name).open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows(rows)
+        state = {"status": "completed", "frames": len(frames)}
+        writeJson(requestPath.parent / "worker.json", state)
+        return state
+
     def worker(requestPath):
         request = readJson(requestPath)
         requests.append(request)
+        if request["mode"] == "postprocess":
+            return postprocessWorker(requestPath, request)
         labels = [component["label"] for component in request["components"]]
         rows = []
         for index, reference in enumerate(request["references"]):
@@ -129,9 +147,12 @@ def fakeBenchmark(costInputs, monkeypatch):
             writer.writeheader()
             writer.writerows(rows)
         if request["savePredictions"]:
+            detection = {"classId": 0, "confidence": 0.9, "box": [1, 1, 9, 9]}
             writeJsonLines(requestPath.parent / "predictions.jsonl", [
                 {"recordId": reference["recordId"], "dimensions": reference["dimensions"],
-                 "components": {label: [] for label in labels}} for reference in request["references"]])
+                 "components": {label: [{**detection, "box": [1, 1, 9, 9 + 27 * (label == "court")],
+                                         "className": componentClasses[label][1][0]}] for label in labels}}
+                for reference in request["references"]])
         state = {"status": "completed", "frames": len(rows), "peakAllocatedBytes": len(labels) * 1024 ** 2}
         if request["staticCost"]:
             state["staticCost"] = {label: {"parameters": 10, "gflopsSquareInput": 2.0} for label in labels}
@@ -153,16 +174,33 @@ def testDetectorConditionsRotateAndSummarizeEachConfiguration(fakeBenchmark, tmp
     assert state["status"] == "completed" and verifyEvaluation(output)[0]["testEvaluated"] is False
     assert [condition["conditionId"] for condition in state["conditions"]] == [
         "r1_unified_fp32", "r1_detailedCourt_fp32", "r1_ballPlayerCourt_fp32", "r1_separate_fp32",
-        "r2_detailedCourt_fp32", "r2_ballPlayerCourt_fp32", "r2_separate_fp32", "r2_unified_fp32"]
-    assert [request["savePredictions"] for request in requests] == [True] * 4 + [False] * 4
+        "r2_detailedCourt_fp32", "r2_ballPlayerCourt_fp32", "r2_separate_fp32", "r2_unified_fp32",
+        "r1_ballPlayerCourt_postprocess", "r1_separate_postprocess",
+        "r2_separate_postprocess", "r2_ballPlayerCourt_postprocess"]
+    assert [request["savePredictions"] for request in requests[:8]] == [True] * 4 + [False] * 4
     assert [len(request["components"]) for request in requests[:4]] == [1, 2, 2, 3]
     assert requests[0]["courts"]["match01"]["landmarks"]["upperCornerSideA"] == [0.0, 0.0]
-    systems = {row["configuration"]: row for row in readJson(output / "evidence/summary.json")["systems"]}
+    post = requests[9]
+    assert (post["playerLabel"], post["courtLabel"]) == ("player", "court")
+    assert Path(post["predictionsPath"]).parent.name == "r1_separate_fp32"
+    summary = readJson(output / "evidence/summary.json")
+    systems = {row["configuration"]: row for row in summary["systems"]}
     separate = systems["separate"]
     assert (separate["passes"], separate["repetitions"], separate["frames"]) == (3, 2, 10)
     assert separate["systemMedianMs"] == 3 * 12 + 1 and separate["fpsAtMedian"] == pytest.approx(1000 / 37)
     assert separate["repetitionMedianMs"] == [37.0, 37.0] and separate["parameters"] == 30
     assert separate["peakAllocatedMiB"] == 3 and systems["unified"]["systemP95Ms"] == 15
+
+    recovered = {row["configuration"]: row for row in summary["postprocessing"]}
+    assert set(recovered) == {"ballPlayerCourt", "separate"}
+    assert recovered["separate"]["onlineMeanMs"] == 9 and recovered["separate"]["clusteringPerFrameMs"] == 10
+    assert recovered["separate"]["systemWithPostprocessingMeanMs"] == separate["systemMeanMs"] + 19
+    agreement = {(row["configuration"], row["component"]): row for row in summary["agreement"]}
+    assert len(agreement) == 8 and {row["comparison"] for row in summary["agreement"]} == {"sealedVsFp32"}
+    assert agreement["unified", "unified"]["agreement"] == 1
+    assert agreement["separate", "court"] == {"configuration": "separate", "component": "court",
+                                              "comparison": "sealedVsFp32", "matched": 0, "firstDetections": 5,
+                                              "secondDetections": 5, "agreement": 0.0}
 
 
 def testGpuSharingAndIncompleteInputsStopBeforeTiming(fakeBenchmark, tmp_path):

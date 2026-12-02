@@ -10,11 +10,13 @@ from pathlib import Path
 
 from futsal.datasets.datasetFiles import hashJson, readJson, writeJson
 from futsal.datasets.mediaStore import protectMediaOutput, readBindings, resolveAsset
-from futsal.evaluation.costMetrics import detectorSummary
+from futsal.evaluation.costMetrics import agreementSummary, detectorSummary, postprocessingSummary
 from futsal.evaluation.evaluationData import readJsonLines, validateResearchOutput
 from futsal.evaluation.evaluationRun import saveEvaluation, sealEvaluation
 from futsal.evaluation.homographyRun import loadHomographyConfig
-from futsal.geometry.courtModel import loadCourtGeometry, matchCourt
+from futsal.evaluation.teamFeatureRun import loadTeamFeatureConfig
+from futsal.evaluation.teamRun import loadTeamAssignmentConfig
+from futsal.geometry.courtModel import landmarkNames, loadCourtGeometry, matchCourt
 from futsal.inventory.catalog import hashFile, readYaml, resolveSourcePath
 from futsal.reporting.researchReport import verifyEvaluation, writeCsv
 from futsal.training.trainingEnvironment import inspectEnvironment
@@ -191,6 +193,32 @@ def detectorConditions(config):
     return conditions
 
 
+def postprocessConditions(config):
+    names = config["teamRecovery"]
+    conditions = []
+    for repetition in range(1, config["repetitions"] + 1):
+        shift = (repetition - 1) % max(len(names), 1)
+        for name in names[shift:] + names[:shift]:
+            conditionId = f"r{repetition}_{name}_postprocess"
+            conditions.append({"conditionId": conditionId, "stage": "postprocess", "configuration": name,
+                               "precision": "fp32", "repetition": repetition,
+                               "evidenceDirectory": f"evidence/conditions/{conditionId}"})
+    return conditions
+
+
+def recoveryRoles(config, components):
+    """Name the generic player component and the court component of each team-recovery configuration."""
+    roles = {}
+    for configuration in config["teamRecovery"]:
+        labels = config["configurations"][configuration]
+        players = [label for label in labels if "player" in components[label]["classes"]]
+        courts = [label for label in labels if set(landmarkNames) & set(components[label]["classes"])]
+        if len(players) != 1 or len(courts) != 1:
+            raise ValueError(f"{configuration}: team recovery needs one generic player and one court component.")
+        roles[configuration] = {"playerLabel": players[0], "courtLabel": courts[0]}
+    return roles
+
+
 def workerConfig(config):
     keys = ("imgsz", "rect", "detectorConfidence", "maxDetections", "warmupFrames", "seed", "numThreads",
             "retainedConfidence")
@@ -207,6 +235,19 @@ def detectorRequest(state, condition, inputs):
             "images": inputs["images"], "courts": inputs["courts"], "pointConfidence": inputs["pointConfidence"],
             "savePredictions": condition["repetition"] == 1,
             "staticCost": condition["repetition"] == 1 and condition["precision"] == "fp32"}
+
+
+def postprocessRequest(root, state, condition, inputs):
+    source = next((item for item in state["conditions"] if item["stage"] == "detector" and item["repetition"] == 1
+                   and item["precision"] == "fp32" and item["configuration"] == condition["configuration"]
+                   and item["status"] == "completed"), None)
+    if source is None:
+        raise ValueError(f"{condition['configuration']}: post-processing needs completed fp32 detections.")
+    return {"mode": "postprocess", "config": workerConfig(state["protocol"]), "device": state["requestedDevice"],
+            "references": inputs["cohort"], "images": inputs["images"], "courts": inputs["courts"],
+            "predictionsPath": str(root / source["evidenceDirectory"] / "predictions.jsonl"),
+            **inputs["roles"][condition["configuration"]], "homography": inputs["homography"],
+            "teamFeatures": inputs["teamFeatures"], "teamAssignment": inputs["teamAssignment"]}
 
 
 def executeCondition(root, state, condition, request):
@@ -254,8 +295,10 @@ def verifyBenchmarkInputs(components, mediaStoreDir, cohort, images):
         raise ValueError("Validation image bindings changed during the benchmark.")
 
 
-def writeSummary(root, state):
+def writeSummary(root, state, sealedPredictions, cohort):
     summary = detectorSummary(root, state)
+    summary["postprocessing"] = postprocessingSummary(root, state, summary["systems"])
+    summary["agreement"] = agreementSummary(root, state, sealedPredictions, cohort)
     evidence = root / "evidence"
     writeJson(evidence / "summary.json", summary)
     if summary["systems"]:
@@ -277,8 +320,10 @@ def benchmarkInference(evaluationSpecs, mediaStoreDir, outputDir, *, configPath=
     if device == "cpu" and "fp16" in config["precisions"]:
         raise ValueError("fp16 timing requires a CUDA device.")
     homography, homographyEvidence = loadHomographyConfig(config["homographyConfig"])
-    if config["retainedConfidence"] > homography["pointConfidence"]:
-        raise ValueError("retainedConfidence must not exceed the court point confidence.")
+    teamFeatures, teamFeaturesEvidence = loadTeamFeatureConfig(config["teamFeaturesConfig"])
+    teamAssignment, teamAssignmentEvidence = loadTeamAssignmentConfig(config["teamAssignmentConfig"])
+    if config["retainedConfidence"] > min(homography["pointConfidence"], teamFeatures["detectionConfidence"]):
+        raise ValueError("retainedConfidence must not exceed the court point or team crop confidence.")
     geometry = loadCourtGeometry(config["courtGeometryConfig"])
     mediaStoreDir = Path(mediaStoreDir).resolve()
     roots = [mediaStoreDir, *evaluationDirs.values(), *runDirs.values()]
@@ -294,7 +339,9 @@ def benchmarkInference(evaluationSpecs, mediaStoreDir, outputDir, *, configPath=
     cohort = commonCohort(references, config["cohort"])
     images = cohortImages(mediaStoreDir, cohort)
     inputs = {"cohort": cohort, "images": images, "pointConfidence": homography["pointConfidence"],
-              "courts": {matchId: matchCourt(geometry, matchId) for matchId in config["cohort"]["matches"]}}
+              "courts": {matchId: matchCourt(geometry, matchId) for matchId in config["cohort"]["matches"]},
+              "roles": recoveryRoles(config, components), "homography": homography,
+              "teamFeatures": teamFeatures, "teamAssignment": teamAssignment}
 
     root.mkdir(parents=True)
     evidence = root / "evidence"
@@ -303,7 +350,11 @@ def benchmarkInference(evaluationSpecs, mediaStoreDir, outputDir, *, configPath=
              "purpose": "inferenceCostBenchmark", "selection": "sealedValidation", "testEvaluated": False,
              "protocol": config, "configurationEvidence": {"inferenceCost": configEvidence,
                                                            "homography": homographyEvidence,
+                                                           "teamFeatures": teamFeaturesEvidence,
+                                                           "teamAssignment": teamAssignmentEvidence,
                                                            "courtGeometry": geometry["evidence"]},
+             "postprocessing": {"roles": inputs["roles"], "homography": homography, "teamFeatures": teamFeatures,
+                                "teamAssignment": teamAssignment},
              "requestedDevice": device, "components": components, "conditions": [], "workDirectory": str(work),
              "cohort": {"frames": len(cohort), "matches": config["cohort"]["matches"],
                         "cohortId": hashJson([row["recordId"] for row in cohort])}}
@@ -317,8 +368,10 @@ def benchmarkInference(evaluationSpecs, mediaStoreDir, outputDir, *, configPath=
         saveEvaluation(root, state)
         runConditions(root, state, detectorConditions(config),
                       lambda condition: detectorRequest(state, condition, inputs), progress)
+        runConditions(root, state, postprocessConditions(config),
+                      lambda condition: postprocessRequest(root, state, condition, inputs), progress)
         state["status"] = "completed" if all(c["status"] == "completed" for c in state["conditions"]) else "partial"
-        writeSummary(root, state)
+        writeSummary(root, state, sealedPredictions, cohort)
     except (Exception, KeyboardInterrupt) as error:
         state.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
                      error=f"{type(error).__name__}: {error}")

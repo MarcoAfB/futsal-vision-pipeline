@@ -179,6 +179,115 @@ def runDetectors(request, root, state):
             raise ValueError(f"{component['label']}: checkpoint changed during worker execution.")
 
 
+postFields = ["recordId", "matchId", "crops", "cropMs", "embeddingMs", "homographyMs", "landmarks",
+              "homographyStatus"]
+
+
+def appearanceFeatures(crops, encoder, request):
+    import numpy as np
+
+    from futsal.teams.appearanceFeatures import colorHistogram, siglipEmbeddings
+
+    if encoder is not None:
+        return siglipEmbeddings(crops, encoder, request["teamFeatures"]["batchSize"])
+    bins = request["teamFeatures"]["histogramBins"]
+    return np.array([colorHistogram(crop, bins) for crop in crops], dtype=np.float32).reshape(
+        len(crops), int(np.prod(bins)))
+
+
+def processFrame(image, reference, prediction, encoder, request, clock):
+    from futsal.evaluation.homographyMetrics import predictedHomography
+    from futsal.teams.athleteCrops import cropImage, detectionCrops
+    from futsal.teams.sideEvidence import frameEvidence
+
+    components, homography = prediction["components"], request["homography"]
+    start = clock.now()
+    rows = detectionCrops({"detections": components[request["playerLabel"]], "dimensions": reference["dimensions"]},
+                          request["teamFeatures"])
+    crops = [cropImage(image, row["torsoBox"]).copy() for row in rows if row["torsoBox"] is not None]
+    cropped = clock.now()
+    features = appearanceFeatures(crops, encoder, request)
+    embedded = clock.now()
+    estimate = predictedHomography({"detections": components[request["courtLabel"]]},
+                                   request["courts"][reference["matchId"]], reference["dimensions"], homography,
+                                   homography["pointConfidence"])
+    evidence = frameEvidence({"prediction": estimate}, request["teamAssignment"]["homographyStatuses"])
+    end = clock.now()
+    row = {"recordId": reference["recordId"], "matchId": reference["matchId"], "crops": len(crops),
+           "cropMs": Clock.elapsed(start, cropped), "embeddingMs": Clock.elapsed(cropped, embedded),
+           "homographyMs": Clock.elapsed(embedded, end), "landmarks": len(estimate["candidates"]),
+           "homographyStatus": estimate["status"]}
+    return row, rows, features, evidence
+
+
+def clusterMatches(cropRows, features, frames, request, clock):
+    import numpy as np
+
+    from futsal.evaluation.teamRun import matchPositions
+    from futsal.teams.clusterRoles import assignMatch
+
+    results = []
+    for matchId in sorted({row["matchId"] for row in cropRows}):
+        rows = [row for row in cropRows if row["matchId"] == matchId and row["featureIndex"] is not None]
+        start = clock.now()
+        positions = matchPositions(rows, frames)
+        assignMatch(features[[row["featureIndex"] for row in rows]], np.array([row["clean"] for row in rows]),
+                    positions, [frames[row["recordId"]]["sideVote"] for row in rows],
+                    [row["recordId"] for row in rows], request["courts"][matchId], request["teamAssignment"])
+        results.append({"matchId": matchId, "crops": len(rows), "clusteringMs": Clock.elapsed(start, clock.now())})
+    return results
+
+
+def runPostprocessing(request, root, state):
+    import numpy as np
+    import torch
+
+    from futsal.evaluation.evaluationData import readJsonLines
+
+    device = request["device"]
+    if device != "cpu":
+        torch.cuda.reset_peak_memory_stats(torchDevice(device))
+    encoder = None
+    if request["teamAssignment"]["featureKind"] == "siglip":
+        from futsal.teams.appearanceFeatures import loadSiglip
+
+        started = time.perf_counter()
+        encoder, state["model"] = loadSiglip(request["teamFeatures"]["siglipModel"],
+                                             request["teamFeatures"]["siglipRevision"], torchDevice(device))
+        state["loadSeconds"] = {"appearance": time.perf_counter() - started}
+    predictions = {row["recordId"]: row for row in readJsonLines(Path(request["predictionsPath"]))}
+    clock, references, images = Clock(device), request["references"], request["images"]
+    for reference, path in zip(references[:request["config"]["warmupFrames"]], images, strict=False):
+        processFrame(readImage(path, reference), reference, predictions[reference["recordId"]], encoder, request, clock)
+    cropRows, features, frames = [], [], {}
+    with (root / "frames.csv").open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=postFields)
+        writer.writeheader()
+        for reference, path in zip(references, images, strict=True):
+            row, rows, frameFeatures, frames[reference["recordId"]] = processFrame(
+                readImage(path, reference), reference, predictions[reference["recordId"]], encoder, request, clock)
+            offset = sum(len(item) for item in features)
+            index = 0
+            for item in rows:
+                featureIndex = None
+                if item["torsoBox"] is not None:
+                    featureIndex, index = offset + index, index + 1
+                cropRows.append({**item, "recordId": reference["recordId"], "matchId": reference["matchId"],
+                                 "featureIndex": featureIndex})
+            features.append(frameFeatures)
+            writer.writerow(row)
+            state["frames"] += 1
+    matches = clusterMatches(cropRows, np.concatenate(features), frames, request, clock)
+    with (root / "matches.csv").open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["matchId", "crops", "clusteringMs"])
+        writer.writeheader()
+        writer.writerows(matches)
+    if device != "cpu":
+        state.update(peakAllocatedBytes=torch.cuda.max_memory_allocated(torchDevice(device)),
+                     peakReservedBytes=torch.cuda.max_memory_reserved(torchDevice(device)),
+                     deviceName=torch.cuda.get_device_name(torchDevice(device)))
+
+
 def runWorker(requestPath):
     request = readJson(requestPath)
     root = Path(requestPath).parent
@@ -188,7 +297,7 @@ def runWorker(requestPath):
         from ultralytics.utils.torch_utils import init_seeds
 
         init_seeds(request["config"]["seed"], deterministic=True)
-        runDetectors(request, root, state)
+        (runDetectors if request["mode"] == "detector" else runPostprocessing)(request, root, state)
         state["status"] = "completed"
     except (Exception, KeyboardInterrupt) as error:
         state.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
