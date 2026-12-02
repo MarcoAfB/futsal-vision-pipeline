@@ -72,8 +72,12 @@ and a code snapshot. `reportRun` regenerates the report from the sealed evidence
 
 Agreement counts same-class detections matched at IoU 0.5 between two prediction
 sets. `sealedVsFp32` checks that the timed path reproduces the evaluated
-predictions before cost is paired with quality. `fp32VsFp16` shows how much half
-precision changes the detections. Agreement is not a quality metric.
+predictions before cost is paired with quality. The sealed evaluations ran through
+the native validator, whose rect batches add their own padding (for 16:9 frames at
+960, likely 576 rows instead of the predictor's 544). The worker records the
+letterboxed shape it timed, and small disagreements are expected from that
+difference. `fp32VsFp16` shows how much half precision changes the detections.
+Agreement is not a quality metric.
 
 The results describe batch 1 on one GPU with the PyTorch predictor and sequential
 components. They do not predict exported runtimes, batched or concurrent
