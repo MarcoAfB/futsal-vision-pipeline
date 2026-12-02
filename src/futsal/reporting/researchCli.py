@@ -39,6 +39,17 @@ def addResearchCommands(commands):
         distance.add_argument(f"--{name}", type=Path, required=True)
     distance.add_argument("--condition", required=True)
 
+    cost = commands.add_parser("benchmarkInference",
+                               help="Time the detector configurations on sealed validation frames.")
+    cost.add_argument("--evaluation", action="append", required=True, metavar="LABEL=PATH",
+                      help="Sealed runValidation archive of one component; repeat for every component.")
+    cost.add_argument("--runDir", action="append", metavar="LABEL=PATH",
+                      help="Training run holding the checkpoint when it moved from the recorded directory.")
+    for name in ("mediaStoreDir", "outputDir"):
+        cost.add_argument(f"--{name}", type=Path, required=True)
+    cost.add_argument("--config", type=Path, default=Path("configs/evaluation/inferenceCost.yaml"))
+    cost.add_argument("--device", default="0")
+
     teamFeatures = commands.add_parser("extractTeamFeatures",
                                        help="Embed torso crops of sealed generic player validation detections.")
     detections = teamFeatures.add_mutually_exclusive_group(required=True)
@@ -128,6 +139,18 @@ def handleResearchCommand(arguments):
         path = renderReport(arguments.outputDir)
         print(f"Track distances: {path}")
         return 0
+    if arguments.command == "benchmarkInference":
+        from futsal.evaluation.inferenceCost import benchmarkInference
+
+        result = benchmarkInference(arguments.evaluation, arguments.mediaStoreDir, arguments.outputDir,
+                                    configPath=arguments.config, runSpecs=arguments.runDir, device=arguments.device,
+                                    progress=lambda message: print(message, flush=True))
+        if not (arguments.outputDir / "evidence/summary.json").is_file():
+            print(f"Inference cost: {result['status']} without a summary; see {arguments.outputDir / 'evaluation.json'}")
+            return 1
+        path = renderReport(arguments.outputDir)
+        print(f"Inference cost: {result['status']}; report: {path}")
+        return 0 if result["status"] == "completed" else 1
     if arguments.command == "extractTeamFeatures":
         from futsal.evaluation.teamFeatureRun import extractTeamFeatures
 

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import yaml
 
+from futsal.cli import main
 from futsal.datasets.datasetFiles import readJson, writeJson
 from futsal.evaluation.costWorker import frameFields, postFields
 from futsal.evaluation.evaluationData import writeJsonLines
@@ -201,6 +202,19 @@ def testDetectorConditionsRotateAndSummarizeEachConfiguration(fakeBenchmark, tmp
     assert agreement["separate", "court"] == {"configuration": "separate", "component": "court",
                                               "comparison": "sealedVsFp32", "matched": 0, "firstDetections": 5,
                                               "secondDetections": 5, "agreement": 0.0}
+
+
+def testCliReportsTheBenchmarkAndReplaysItIdentically(fakeBenchmark, tmp_path):
+    evaluations, store, configPath, _ = fakeBenchmark
+    output, replay = tmp_path / "output", tmp_path / "replay"
+    arguments = [argument for spec in evaluations for argument in ("--evaluation", spec)]
+    assert main(["benchmarkInference", *arguments, "--mediaStoreDir", str(store), "--outputDir", str(output),
+                 "--config", str(configPath), "--device", "cpu"]) == 0
+    text = (output / "report.md").read_text(encoding="utf-8")
+    assert "## Detector system latency, fp32" in text and "| separate | ball+player+court | 3 | 37.00 |" in text
+    assert main(["reportRun", "--evaluationDir", str(output), "--outputDir", str(replay)]) == 0
+    assert verifyEvaluation(replay)[1] == verifyEvaluation(output)[1]
+    assert (output / "report.md").read_bytes() == (replay / "report.md").read_bytes()
 
 
 def testGpuSharingAndIncompleteInputsStopBeforeTiming(fakeBenchmark, tmp_path):
