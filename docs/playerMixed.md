@@ -113,6 +113,8 @@ identity/lock checks and report-only recovery behave exactly as in the
 [mixed ball workflow](ballMixed.md). A player view cannot be launched as a ball
 campaign, or the reverse.
 
+Further seeds of the same profile: see [mixedSeeds.md](mixedSeeds.md).
+
 ## Audit and interpretation
 
 Loader audits, per-epoch exposure.jsonl coverage and report composition are the

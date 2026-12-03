@@ -122,7 +122,8 @@ yolo26{size}RealAttemptNN directories. Environment, training and reporting worke
 execute sequentially; follow each announced log in a separate terminal with
 `tail -n 80 -F <worker-log>`. GPU use can be inspected with `nvidia-smi`.
 The dedicated Python launcher also exposes prepare/train with modelSizes,
-campaignDir, weightsRoot, evaluationConfig and resume options.
+campaignDir, weightsRoot, evaluationConfig, resume and seed options. Repeating the
+profile with further seeds is described in [mixedSeeds.md](mixedSeeds.md).
 
 On OOM, the entire single stage restarts at epoch zero from the same official
 weights, with a fresh optimizer and next smaller batch. Partial checkpoints and

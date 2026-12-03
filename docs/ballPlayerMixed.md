@@ -79,6 +79,8 @@ set FUTSAL_CAMPAIGN_DIR to the printed path and rerun the wrapper. OOM,
 interruption, identity and report-only recovery behave exactly as in the
 [mixed ball workflow](ballMixed.md).
 
+Further seeds of the same profile: see [mixedSeeds.md](mixedSeeds.md).
+
 ## Audit and interpretation
 
 Loader audits, per-epoch exposure.jsonl coverage and report composition are the
