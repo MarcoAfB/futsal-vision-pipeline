@@ -27,6 +27,7 @@ def main(argv=None):
     train.add_argument("--evaluationConfig", type=Path, default=project / "configs/evaluation/researchValidation.yaml")
     train.add_argument("--modelSizes", nargs="+", choices=modelSizes, default=list(modelSizes))
     train.add_argument("--resume", action="store_true")
+    train.add_argument("--seed", type=int, help="Replicate the frozen seed42 profile with another training seed.")
     train.add_argument("--allowUncommittedCheckout", action="store_true",
                        help="Record, instead of refusing, uncommitted checkout changes.")
     internal = commands.add_parser("worker", help=argparse.SUPPRESS)
@@ -45,12 +46,12 @@ def main(argv=None):
         if args.resume and args.campaignDir is None:
             raise ValueError("--resume requires --campaignDir.")
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-        directory = args.campaignDir or args.workDir / "launch" / f"playerMixedAllSizesSeed42_{stamp}"
+        directory = args.campaignDir or args.workDir / "launch" / f"playerMixedAllSizesSeed{42 if args.seed is None else args.seed}_{stamp}"
         return trainCampaign(project, Path(__file__).resolve(), datasetDir=args.datasetDir,
             mediaStoreDir=args.mediaStoreDir, workDir=args.workDir, campaignDir=directory,
             configPath=args.config, evaluationConfig=args.evaluationConfig,
             weightsRoot=args.weightsRoot or args.workDir / "data/modelWeights", modelSizes=args.modelSizes,
-            resume=args.resume, curriculum="playerMixed", allowUncommitted=args.allowUncommittedCheckout)
+            resume=args.resume, curriculum="playerMixed", allowUncommitted=args.allowUncommittedCheckout, seed=args.seed)
     except (OSError, ValueError, KeyError) as error:
         print(f"Mixed player operation could not complete: {error}", file=sys.stderr)
         return 2

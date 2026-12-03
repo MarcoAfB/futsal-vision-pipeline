@@ -13,7 +13,11 @@ from futsal.datasets.datasetFiles import readJson, verifyEvidence, writeJson
 from futsal.inventory.catalog import hashFile
 from futsal.reporting.report import atomicWrite
 from futsal.training.memoryRecovery import isMemoryFailure
-from futsal.training.trainingConfig import loadTrainingConfig, stageParameters
+from futsal.training.trainingConfig import (
+    loadTrainingConfig,
+    resolveTrainingConfig,
+    stageParameters,
+)
 from futsal.training.trainingRun import utcNow
 
 
@@ -151,7 +155,7 @@ def validateMixedRecipe(curriculum, recipe, catalog):
 
 
 def campaignIdentity(project, dataset, store, configPath, evaluationConfig, sizes, weightsRoot, workDir, campaignDir,
-                     curriculum="objects", allowUncommitted=False):
+                     curriculum="objects", allowUncommitted=False, seed=None):
     from futsal.datasets.sharedViews import verifyView
     from futsal.training.modelWeights import verifyWeights
     from futsal.training.trainingData import selectTrainingData
@@ -174,6 +178,8 @@ def campaignIdentity(project, dataset, store, configPath, evaluationConfig, size
         or any(stageParameters(config, stage)["batch"] != 8 for stage in config["stages"])
     ):
         raise ValueError(f"Campaign requires the matching {curriculum} scientific seed42 GPU profile, starting each stage at batch8.")
+    # Other seeds replicate the frozen seed42 profile; only the seed differs, and it is part of the identity.
+    config = resolveTrainingConfig(config, seed=seed)
     if not sizes or len(sizes) != len(set(sizes)):
         raise ValueError("Campaign model sizes must be a nonempty unique sequence.")
     selection = selectTrainingData(dataset, config)
@@ -199,7 +205,7 @@ def campaignIdentity(project, dataset, store, configPath, evaluationConfig, size
 
 def trainCampaign(project, script, *, datasetDir, mediaStoreDir, workDir, campaignDir, configPath,
                   evaluationConfig, weightsRoot, modelSizes, resume=False, curriculum="objects",
-                  allowUncommitted=False):
+                  allowUncommitted=False, seed=None):
     from futsal.datasets.mediaStore import readBindings
 
     trainingVariant(curriculum)
@@ -217,7 +223,7 @@ def trainCampaign(project, script, *, datasetDir, mediaStoreDir, workDir, campai
             raise ValueError("Campaign output roots must be directories.")
     with campaignLock(directory):
         identity = campaignIdentity(project, dataset, store, configPath, evaluationConfig, modelSizes, weightsRoot,
-                                    work, directory, curriculum, allowUncommitted)
+                                    work, directory, curriculum, allowUncommitted, seed=seed)
         statePath = directory / "campaign.json"
         if statePath.exists():
             if not resume:

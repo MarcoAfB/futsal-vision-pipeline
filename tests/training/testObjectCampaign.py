@@ -169,7 +169,7 @@ def testCampaignResumeKeepsIdentityAndDoesNotDuplicateTraining(campaignHarness, 
     _, calls, _, control = campaignHarness
     identity = control["identity"]
     identity.update(files={}, contractSha256=hashFile(Path(identity["datasetDir"]) / "contract.json"))
-    monkeypatch.setattr("futsal.training.objectCampaign.campaignIdentity", lambda *args:
+    monkeypatch.setattr("futsal.training.objectCampaign.campaignIdentity", lambda *args, **kwargs:
                         {**copy.deepcopy(identity), "curriculum": args[-1]})
     monkeypatch.setattr("futsal.training.objectCampaign.runWorker", lambda script, project, directory, payload, name:
                         0 if payload["action"] in {"environment", "report"} else worker(payload))
@@ -257,6 +257,27 @@ def testUncommittedCheckoutIsRefusedUnlessExplicitlyRecorded(playerMixedView, tm
         campaignIdentity(*arguments, curriculum="playerMixed")
     identity = campaignIdentity(*arguments, curriculum="playerMixed", allowUncommitted=True)
     assert identity["uncommittedCheckout"] == ["M src/futsal/datasets/playerMixed.py"]
+
+
+def testSeedReplicatesTheFrozenProfileWithOnlyTheSeedChanged(playerMixedView, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from futsal.training.modelWeights import prepareWeights
+    from futsal.training.objectCampaign import campaignIdentity
+
+    view, store, profile = playerMixedView
+    monkeypatch.setattr("futsal.training.objectCampaign.subprocess.run", lambda command, **kw:
+                        SimpleNamespace(stdout="" if "status" in command else "fixtureCommit"))
+    monkeypatch.setattr("futsal.training.modelWeights.downloadWeights", lambda url, path: path.write_bytes(b"fixture"))
+    prepareWeights("n", tmp_path / "weights/yolo26n")
+    arguments = [Path.cwd(), view, store, profile, Path("configs/evaluation/researchValidation.yaml"), ["n"],
+                 tmp_path / "weights", tmp_path / "work", tmp_path / "campaign"]
+    reference = campaignIdentity(*arguments, curriculum="playerMixed")
+    replicate = campaignIdentity(*arguments, curriculum="playerMixed", seed=43)
+    assert reference["configuration"]["seed"] == 42 and replicate["configuration"]["seed"] == 43
+    assert {**replicate["configuration"], "seed": 42} == reference["configuration"]
+    with pytest.raises(ValueError, match="nonnegative"):
+        campaignIdentity(*arguments, curriculum="playerMixed", seed=-1)
 
 
 def testWorkersUseIsolatedOfflineProcesses(tmp_path, monkeypatch):
