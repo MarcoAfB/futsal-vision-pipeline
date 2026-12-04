@@ -1,0 +1,9 @@
+schemaVersion: 1
+# Frozen before inspecting validation heatmaps.
+# Zones measure predicted-versus-reference occupancy; a 40 x 20 m court gives 8 x 4 zones.
+zoneCellMeters: 5.0
+# Display cells and Gaussian smoothing affect figures only, never the metrics.
+displayCellMeters: 1.0
+smoothingSigmaMeters: 1.0
+# Tracker trajectories with at least this many valid positions get an individual figure.
+minTrackPositions: 20
