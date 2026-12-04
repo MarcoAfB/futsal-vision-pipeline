@@ -39,6 +39,15 @@ def addResearchCommands(commands):
         distance.add_argument(f"--{name}", type=Path, required=True)
     distance.add_argument("--condition", required=True)
 
+    heatmaps = commands.add_parser("buildHeatmaps",
+                                   help="Build team and track court heatmaps from sealed validation evidence.")
+    for name in ("trackingDir", "homographyEvaluationDir", "teamFeaturesDir", "teamEvaluationDir", "outputDir"):
+        heatmaps.add_argument(f"--{name}", type=Path, required=True)
+    heatmaps.add_argument("--condition", required=True)
+    heatmaps.add_argument("--referenceEvaluationDir", type=Path,
+                          help="Detailed athlete references of the team evaluation; enables the reference comparison.")
+    heatmaps.add_argument("--config", type=Path, default=Path("configs/evaluation/heatmaps.yaml"))
+
     cost = commands.add_parser("benchmarkInference",
                                help="Time the detector configurations on sealed validation frames.")
     cost.add_argument("--evaluation", action="append", required=True, metavar="LABEL=PATH",
@@ -138,6 +147,15 @@ def handleResearchCommand(arguments):
                              arguments.homographyEvaluationDir, arguments.outputDir)
         path = renderReport(arguments.outputDir)
         print(f"Track distances: {path}")
+        return 0
+    if arguments.command == "buildHeatmaps":
+        from futsal.evaluation.heatmapRun import buildHeatmaps
+
+        buildHeatmaps(arguments.trackingDir, arguments.condition, arguments.homographyEvaluationDir,
+                      arguments.teamFeaturesDir, arguments.teamEvaluationDir, arguments.outputDir, arguments.config,
+                      referenceEvaluationDir=arguments.referenceEvaluationDir)
+        path = renderReport(arguments.outputDir)
+        print(f"Court heatmaps: {path}")
         return 0
     if arguments.command == "benchmarkInference":
         from futsal.evaluation.inferenceCost import benchmarkInference

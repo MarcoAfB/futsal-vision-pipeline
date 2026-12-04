@@ -408,6 +408,10 @@ def renderReport(evaluationDir, outputDir=None):
         from futsal.reporting.trackDistanceReport import renderTrackDistanceReport
 
         return renderTrackDistanceReport(source, state, contract, outputDir)
+    if state.get("kind") == "courtHeatmaps":
+        from futsal.reporting.heatmapReport import renderHeatmapReport
+
+        return renderHeatmapReport(source, state, contract, outputDir)
     if state.get("kind") == "inferenceCost":
         from futsal.reporting.inferenceCostReport import renderInferenceCostReport
 

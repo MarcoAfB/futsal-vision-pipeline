@@ -1,4 +1,5 @@
 import csv
+import sys
 from pathlib import Path
 
 import pytest
@@ -200,3 +201,22 @@ def testHeatmapsRefuseChangedEvidence(heatmapInputs, tmp_path):
         build(heatmapInputs, output)
     assert not output.exists()
 
+
+@pytest.mark.reportingIntegration
+def testHeatmapCliDrawsFiguresAndReplaysReport(heatmapInputs, tmp_path, monkeypatch):
+    from futsal.cli import main
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setitem(sys.modules, "ultralytics", None)
+    roots, output, replay = heatmapInputs, tmp_path / "output", tmp_path / "replay"
+    assert main(["buildHeatmaps", "--trackingDir", str(roots["tracking"]), "--condition", "player_botsort",
+                 "--homographyEvaluationDir", str(roots["homography"]), "--teamFeaturesDir", str(roots["features"]),
+                 "--teamEvaluationDir", str(roots["teams"]), "--referenceEvaluationDir", str(roots["detailed"]),
+                 "--outputDir", str(output)]) == 0
+    report = (output / "report.md").read_text(encoding="utf-8")
+    assert "match01CommonGeometry.png" in report and "Zone TVD" in report
+    assert (output / "figures/match01Available.svg").is_file()
+    assert "Predicted teamA" in (output / "figures/match01CommonGeometry.svg").read_text(encoding="utf-8")
+    assert main(["reportRun", "--evaluationDir", str(output), "--outputDir", str(replay)]) == 0
+    assert (output / "report.md").read_bytes() == (replay / "report.md").read_bytes()
+    assert verifyEvaluation(replay)[1] == verifyEvaluation(output)[1]
