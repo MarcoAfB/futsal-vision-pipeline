@@ -44,6 +44,8 @@ implemented. The server pilot and scientific campaign require execution evidence
 
 `measureTrackDistance` estimates [observed athlete track distances](docs/trackDistance.md)
 from sealed tracking and homography evaluations on own validation clips.
+`buildHeatmaps` builds [team and trajectory court heatmaps](docs/heatmaps.md) and
+compares team occupancy with an annotation-derived reference.
 `benchmarkInference` measures the [inference cost](docs/inferenceCost.md) of the
 four detector configurations on the same validation frames.
 
