@@ -1,0 +1,12 @@
+schemaVersion: 1
+# Frozen before inspecting validation possession results.
+# Control radius: ball centre to athlete foot, in units of the athlete box height.
+maxRelativeDistance: 0.5
+# Both teams within the radius and the rival at most this factor farther than the nearest: contested.
+contestedRatio: 1.25
+# Frames without a team state that keep the current possessor (0.2 s at 30 fps).
+holdFrames: 6
+# Consecutive frames a team needs to take or change possession (0.1 s at 30 fps).
+switchFrames: 3
+# Container frame rate of all nine own validation videos in the raw source inventory.
+framesPerSecond: 30
