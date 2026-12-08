@@ -61,6 +61,17 @@ def addResearchCommands(commands):
                             help="Detailed ball and athlete references of the team evaluation.")
     possession.add_argument("--config", type=Path, default=Path("configs/evaluation/possession.yaml"))
 
+    zones = commands.add_parser("measureCourtZones",
+                                help="Measure court zone occupancy from a sealed court heatmap archive.")
+    for name in ("heatmapEvaluationDir", "outputDir"):
+        zones.add_argument(f"--{name}", type=Path, required=True)
+
+    shape = commands.add_parser("measureTeamShape",
+                                help="Measure team centroid, width, depth and mean positions from a sealed court heatmap archive.")
+    for name in ("heatmapEvaluationDir", "outputDir"):
+        shape.add_argument(f"--{name}", type=Path, required=True)
+    shape.add_argument("--config", type=Path, default=Path("configs/evaluation/teamShape.yaml"))
+
     cost = commands.add_parser("benchmarkInference",
                                help="Time the detector configurations on sealed validation frames.")
     cost.add_argument("--evaluation", action="append", required=True, metavar="LABEL=PATH",
@@ -181,6 +192,20 @@ def handleResearchCommand(arguments):
                           ballCondition=arguments.ballCondition, referenceEvaluationDir=arguments.referenceEvaluationDir)
         path = renderReport(arguments.outputDir)
         print(f"Team possession: {path}")
+        return 0
+    if arguments.command == "measureCourtZones":
+        from futsal.evaluation.zoneOccupancyRun import measureCourtZones
+
+        measureCourtZones(arguments.heatmapEvaluationDir, arguments.outputDir)
+        path = renderReport(arguments.outputDir)
+        print(f"Court zone occupancy: {path}")
+        return 0
+    if arguments.command == "measureTeamShape":
+        from futsal.evaluation.teamShapeRun import measureTeamShape
+
+        measureTeamShape(arguments.heatmapEvaluationDir, arguments.outputDir, arguments.config)
+        path = renderReport(arguments.outputDir)
+        print(f"Team shape: {path}")
         return 0
     if arguments.command == "benchmarkInference":
         from futsal.evaluation.inferenceCost import benchmarkInference

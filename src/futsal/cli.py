@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.exit(2, f"Projection could not complete: {error}\n")
     if arguments.command in {"evaluateRun", "reportRun", "evaluateConfiguration", "compareConfigurations", "compareCourtTraining", "compareBallTrackers", "evaluateHomography",
                             "extractTeamFeatures", "evaluateTeams", "trackRun", "measureTrackDistance", "buildHeatmaps",
-                            "measurePossession",
+                            "measurePossession", "measureCourtZones", "measureTeamShape",
                             "benchmarkInference"}:
         from futsal.reporting.researchCli import handleResearchCommand
 

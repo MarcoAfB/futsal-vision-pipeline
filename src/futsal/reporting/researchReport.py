@@ -416,6 +416,14 @@ def renderReport(evaluationDir, outputDir=None):
         from futsal.reporting.possessionReport import renderPossessionReport
 
         return renderPossessionReport(source, state, contract, outputDir)
+    if state.get("kind") == "courtZones":
+        from futsal.reporting.zoneReport import renderZoneReport
+
+        return renderZoneReport(source, state, contract, outputDir)
+    if state.get("kind") == "teamShape":
+        from futsal.reporting.teamShapeReport import renderTeamShapeReport
+
+        return renderTeamShapeReport(source, state, contract, outputDir)
     if state.get("kind") == "inferenceCost":
         from futsal.reporting.inferenceCostReport import renderInferenceCostReport
 
