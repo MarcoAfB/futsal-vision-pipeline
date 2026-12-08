@@ -2,7 +2,7 @@ import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from futsal.datasets.datasetFiles import readJson, stagedDirectory, writeJson
+from futsal.datasets.datasetFiles import stagedDirectory, writeJson
 from futsal.evaluation.courtHeatmaps import (
     centroid,
     dispersion,
@@ -17,7 +17,6 @@ from futsal.evaluation.courtHeatmaps import (
 from futsal.evaluation.evaluationData import readJsonLines, validateResearchOutput
 from futsal.evaluation.evaluationRun import sealEvaluation
 from futsal.evaluation.homographyMetrics import athleteClasses
-from futsal.evaluation.homographyRun import sealedStage
 from futsal.evaluation.teamMetrics import athleteClassNames, athleteRecord
 from futsal.evaluation.teamRun import sealedKind
 from futsal.evaluation.trackDistance import (
@@ -27,6 +26,7 @@ from futsal.evaluation.trackDistance import (
     projectPositions,
 )
 from futsal.evaluation.trackingRun import sealedTrackingEvidence
+from futsal.evaluation.trackTeamLabels import detailedReferences, teamInputs
 from futsal.reporting.researchReport import writeCsv
 from futsal.training.trainingRun import snapshotCode, utcNow
 
@@ -54,20 +54,6 @@ def matchCourt(geometry, matchId):
 
 def groupsOf(teamClass):
     return ("all", "unassigned") if teamClass is None else ("all", f"team{teamClass[-1]}", teamClass)
-
-
-def trackLabels(rows):
-    """Team class per (recordId, segmentId, trackId); one class per trajectory is a contract of the input."""
-    labels, classes = {}, {}
-    for row in rows:
-        key = (row["recordId"], row["segmentId"], row["trackId"])
-        track = (row["segmentId"], row["trackId"])
-        if key in labels:
-            raise ValueError(f"Team evaluation repeats track {track} in {row['recordId']}.")
-        if classes.setdefault(track, row["className"]) != row["className"]:
-            raise ValueError(f"Team evaluation assigns more than one class to track {track}.")
-        labels[key] = {"teamClass": row["className"], "role": row["role"]}
-    return labels
 
 
 def frameStatuses(references, aligned, detailed):
@@ -161,7 +147,7 @@ def matchSummary(matchId, frames, observations, references, court, naming):
 
     matchFrames = [frame for frame in frames.values() if frame["matchId"] == matchId]
     predicted = [row for row in observations if row["matchId"] == matchId]
-    annotated = [row for row in references if row["matchId"] == matchId]
+    annotated = [row for row in references or [] if row["matchId"] == matchId]
     return {"court": court, "teamNamingSource": naming,
             "frames": {"tracking": len(matchFrames),
                        "predictedHomography": dict(Counter(frame["predicted"] for frame in matchFrames)),
@@ -173,34 +159,6 @@ def matchSummary(matchId, frames, observations, references, court, naming):
                           "inMargin": inMargin(validPoints(predicted), court)},
             "reference": {"positionStatuses": dict(Counter(row["positionStatus"] for row in annotated)),
                           "inMargin": inMargin(validPoints(annotated), court)} if references is not None else None}
-
-
-def teamInputs(tracking, condition, homography, featuresDir, teamEvaluationDir):
-    _, featureState, features = sealedKind(featuresDir, "teamFeatures", "Team features")
-    teamRoot, teamState, team = sealedKind(teamEvaluationDir, "teamEvaluation", "Team evaluation")
-    source = featureState["inputs"].get("tracking", {})
-    if (source.get("contractId"), source.get("conditionId")) != (tracking["contractId"], condition):
-        raise ValueError("Team features were not extracted from this tracking condition.")
-    if teamState["inputs"]["features"]["contractId"] != features["contractId"]:
-        raise ValueError("The team evaluation does not use these team features.")
-    if teamState["inputs"]["homography"]["contractId"] != homography["contractId"]:
-        raise ValueError("The team evaluation uses a different homography evaluation.")
-    if "track" not in teamState["aggregations"]:
-        raise ValueError("The team evaluation has no track-level assignment.")
-    labels = trackLabels(readJsonLines(teamRoot / "evidence" / "trackAssignments.jsonl"))
-    naming = {matchId: decision["outfieldNaming"]["source"]
-              for matchId, decision in readJson(teamRoot / "evidence" / "trackMatches.json").items()}
-    return features, team, teamState, labels, naming
-
-
-def detailedInputs(referenceEvaluationDir, teamState):
-    if referenceEvaluationDir is None:
-        return None, None
-    identity, references, _ = sealedStage(referenceEvaluationDir, lambda classes: set(athleteClassNames) <= set(classes),
-                                          "Detailed reference evaluation")
-    if identity["contractId"] != teamState["inputs"]["references"]["contractId"]:
-        raise ValueError("The team evaluation was scored against different detailed references.")
-    return identity, {reference["recordId"]: reference for reference in references}
 
 
 def buildHeatmaps(trackingDir, condition, homographyEvaluationDir, teamFeaturesDir, teamEvaluationDir, outputDir,
@@ -215,9 +173,10 @@ def buildHeatmaps(trackingDir, condition, homographyEvaluationDir, teamFeaturesD
         raise ValueError("Heatmaps require a tracker condition with track IDs and athlete classes.")
     homographyRoot, homographyState, homography = sealedKind(
         homographyEvaluationDir, "homographyEvaluation", "Homography evaluation")
-    features, team, teamState, labels, naming = teamInputs(tracking, condition, homography, teamFeaturesDir,
-                                                           teamEvaluationDir)
-    referenceIdentity, detailed = detailedInputs(referenceEvaluationDir, teamState)
+    features, team, teamState, labels, naming = teamInputs(tracking, condition, teamFeaturesDir, teamEvaluationDir)
+    if teamState["inputs"]["homography"]["contractId"] != homography["contractId"]:
+        raise ValueError("The team evaluation uses a different homography evaluation.")
+    referenceIdentity, detailed = detailedReferences(referenceEvaluationDir, teamState)
 
     references = selected["references"]
     aligned = alignedHomographies(references, readJsonLines(homographyRoot / "evidence" / "frames.jsonl"))
