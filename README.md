@@ -48,6 +48,9 @@ from sealed tracking and homography evaluations on own validation clips.
 compares team occupancy with an annotation-derived reference.
 `measurePossession` measures [team ball possession](docs/possession.md) shares
 and timelines and compares them with the same rule applied to annotations.
+`measureCourtZones` measures [court zone occupancy](docs/courtZones.md) by thirds,
+corridors and penalty areas, and `measureTeamShape` measures the [team shape](docs/teamShape.md):
+centroid, width, depth and mean trajectory positions, both from a heatmap archive.
 `benchmarkInference` measures the [inference cost](docs/inferenceCost.md) of the
 four detector configurations on the same validation frames.
 
