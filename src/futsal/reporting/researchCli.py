@@ -48,6 +48,19 @@ def addResearchCommands(commands):
                           help="Detailed athlete references of the team evaluation; enables the reference comparison.")
     heatmaps.add_argument("--config", type=Path, default=Path("configs/evaluation/heatmaps.yaml"))
 
+    possession = commands.add_parser("measurePossession",
+                                     help="Measure team ball possession from sealed validation tracking.")
+    for name in ("trackingDir", "teamFeaturesDir", "teamEvaluationDir", "outputDir"):
+        possession.add_argument(f"--{name}", type=Path, required=True)
+    possession.add_argument("--condition", required=True, help="Player tracker condition with team labels.")
+    ballSource = possession.add_mutually_exclusive_group(required=True)
+    ballSource.add_argument("--ballEvaluationDir", type=Path, help="Sealed runValidation archive with a ball stage.")
+    ballSource.add_argument("--ballTrackingDir", type=Path, help="Sealed trackRun campaign; requires --ballCondition.")
+    possession.add_argument("--ballCondition", help="Condition of the ball tracking campaign.")
+    possession.add_argument("--referenceEvaluationDir", type=Path,
+                            help="Detailed ball and athlete references of the team evaluation.")
+    possession.add_argument("--config", type=Path, default=Path("configs/evaluation/possession.yaml"))
+
     cost = commands.add_parser("benchmarkInference",
                                help="Time the detector configurations on sealed validation frames.")
     cost.add_argument("--evaluation", action="append", required=True, metavar="LABEL=PATH",
@@ -156,6 +169,18 @@ def handleResearchCommand(arguments):
                       referenceEvaluationDir=arguments.referenceEvaluationDir)
         path = renderReport(arguments.outputDir)
         print(f"Court heatmaps: {path}")
+        return 0
+    if arguments.command == "measurePossession":
+        from futsal.evaluation.possessionRun import measurePossession
+
+        if (arguments.ballTrackingDir is None) != (arguments.ballCondition is None):
+            raise ValueError("--ballCondition is required with --ballTrackingDir and only valid with it.")
+        measurePossession(arguments.trackingDir, arguments.condition, arguments.teamFeaturesDir,
+                          arguments.teamEvaluationDir, arguments.outputDir, arguments.config,
+                          ballEvaluationDir=arguments.ballEvaluationDir, ballTrackingDir=arguments.ballTrackingDir,
+                          ballCondition=arguments.ballCondition, referenceEvaluationDir=arguments.referenceEvaluationDir)
+        path = renderReport(arguments.outputDir)
+        print(f"Team possession: {path}")
         return 0
     if arguments.command == "benchmarkInference":
         from futsal.evaluation.inferenceCost import benchmarkInference

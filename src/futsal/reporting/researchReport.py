@@ -412,6 +412,10 @@ def renderReport(evaluationDir, outputDir=None):
         from futsal.reporting.heatmapReport import renderHeatmapReport
 
         return renderHeatmapReport(source, state, contract, outputDir)
+    if state.get("kind") == "possession":
+        from futsal.reporting.possessionReport import renderPossessionReport
+
+        return renderPossessionReport(source, state, contract, outputDir)
     if state.get("kind") == "inferenceCost":
         from futsal.reporting.inferenceCostReport import renderInferenceCostReport
 
