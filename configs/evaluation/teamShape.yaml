@@ -1,0 +1,9 @@
+schemaVersion: 1
+# Frozen before inspecting validation team shape results.
+# Visible team positions a frame needs for a centroid, width and depth. Futsal fields four
+# outfield players per team; the broadcast view usually shows two or three of them.
+minPlayers: 3
+# Team shape describes the outfield block; goalkeepers stay near their goal.
+includeGoalkeepers: false
+# Container frame rate of all nine own validation videos in the raw source inventory.
+framesPerSecond: 30
