@@ -9,7 +9,7 @@ from futsal.evaluation.homographyRun import evaluateHomography
 from futsal.geometry.courtModel import landmarkNames, loadCourtGeometry, matchCourt
 from futsal.geometry.courtProjection import projectPoints
 from futsal.inventory.catalog import hashFile
-from futsal.reporting.researchReport import verifyEvaluation
+from futsal.reporting.researchReport import renderReport, verifyEvaluation
 from futsal.training.trainingRun import fileEvidence
 
 configPath, courtPath, fillPath = ("configs/evaluation/homography.yaml", "configs/courtGeometry.yaml",
@@ -138,3 +138,15 @@ def testRefusesToFillAFilledEvaluation(parent, tmp_path):
     fill(parent, tmp_path / "filled")
     with pytest.raises(ValueError, match="already temporally filled"):
         fill((tmp_path / "filled", *parent[1:]), tmp_path / "again")
+
+
+def testReportAddsTemporalFillTables(parent, tmp_path):
+    output = tmp_path / "filled"
+    fill(parent, output)
+    report = renderReport(output).read_text(encoding="utf-8")
+
+    assert "## Temporal fill" in report and "Primary position policy: **interpolatedChecked**" in report
+    assert "| all | interpolatedChecked | 3 | 50.00 |" in report and "| candidatesDisagree | 1 |" in report
+    assert "Athlete ground-position error" in report
+    assert report.index("| all | verified |") < report.index("| all | interpolatedChecked |")
+    assert report.index("| 5 | 50.00") < report.index("| 10 | 50.00")

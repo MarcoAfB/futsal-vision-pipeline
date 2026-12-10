@@ -128,6 +128,61 @@ def athleteTable(summary, config):
         *[f"Verified only <= {value} m %" for value in config["errorThresholdsMeters"]]], rows)
 
 
+def fillGroups(summary):
+    return [("all", summary["temporalFill"]["overall"]), *summary["temporalFill"]["byMatch"].items()]
+
+
+def fillTables(summary, state):
+    config, fill = state["configuration"], state["temporalFill"]
+    thresholds = [str(value) for value in config["errorThresholdsMeters"]]
+    statuses = ("interpolatedChecked", "interpolatedUnchecked", "fillRejected")
+    lines = ["## Temporal fill", "",
+             f"Parent homography evaluation: `{state['inputs']['parentHomography']['directory']}`; contract "
+             f"`{state['inputs']['parentHomography']['contractId']}`. Configuration: "
+             + ", ".join(f"{key}={value}" for key, value in sorted(fill["configuration"].items()))
+             + f". Primary position policy: **{fill['primaryPolicy']}**.", "",
+             "A non-verified frame between two verified predicted frames of the same source, with at most "
+             "maxGapFrames frames between them, receives a homography refitted to the court grid image positions "
+             "interpolated linearly between its neighbours. It is checked when enough of its own detected "
+             "landmarks agree, unchecked when it has none, and rejected when they disagree or the fit fails the "
+             "orientation gates. Clip edges are never extrapolated. Rates below use verified reference frames and "
+             "divide by all of them.", ""]
+    policyRows, athleteRows, statusRows = [], [], []
+    for name, group in fillGroups(summary):
+        # Sealed JSON sorts keys; tables keep the policy order from strictest to most permissive.
+        for policy in ("verified", "interpolatedChecked", "interpolated"):
+            item = group["policies"][policy]
+            policyRows.append([name, policy, item["accepted"], percent(item["coverage"]),
+                               *[percent(item["successRates"][value]) for value in thresholds],
+                               item["falseValid"], percent(item["falseValidRate"])])
+            athletes = group["athletes"][policy]
+            athleteRows.append([name, policy, group["athletes"]["truthAvailable"], athletes["positions"],
+                                number(athletes["endToEndMeters"]["median"]), number(athletes["endToEndMeters"]["p90"]),
+                                *[percent(athletes["successRates"][value]) for value in thresholds]])
+        statusRows.append([name, *[f"{group['fillByStatus'][status]['frames']} / "
+                                   f"{number(group['fillByStatus'][status]['p90Meters']['median'])} / "
+                                   f"{group['fillByStatus'][status]['falseValid']}" for status in statuses]])
+    lines += renderTable("Position policies, verified reference frames", [
+        "Group", "Policy", "Accepted frames", "Accepted %", *[f"p90 <= {value} m %" for value in thresholds],
+        "False valid", "False valid %"], policyRows)
+    lines += renderTable("Fill quality by status, verified reference frames", [
+        "Group", *[f"{status}: frames / median p90 (m) / false valid" for status in statuses]], statusRows)
+    lines += renderTable("Athlete end-to-end error by position policy", [
+        "Group", "Policy", "Annotated athletes", "Positions", "Median (m)", "p90 (m)",
+        *[f"<= {value} m %" for value in thresholds]], athleteRows)
+    overall = summary["temporalFill"]["overall"]
+    lines += renderTable("Maximum gap sensitivity, verified plus checked fills (diagnostic only)", [
+        "Max gap frames", "Accepted %", *[f"p90 <= {value} m %" for value in thresholds], "False valid %"],
+        [[gap, percent(item["coverage"]), *[percent(item["successRates"][value]) for value in thresholds],
+          percent(item["falseValidRate"])] for gap, item in sorted(overall["gapSensitivity"].items(),
+                                                                   key=lambda pair: int(pair[0]))])
+    lines += renderTable("Fill rejection reasons", ["Reason", "Frames"],
+                         [[reason, count] for reason, count in sorted(overall["fillReasons"].items())])
+    return [*lines, "Fill limitations: the maximum gap was chosen after inspecting validation gap lengths; an "
+            "unchecked fill has no evidence of its own; a camera cut inside a gap is caught only by the landmark "
+            "check and the gap limit; the parent's own minimal and rejected estimates are never used.", ""]
+
+
 def inputLines(state):
     court, athletes = state["inputs"]["court"], state["inputs"]["athletes"]
     geometry = state["courtGeometry"]
@@ -188,6 +243,8 @@ def homographyMarkdown(root, state):
              *diagnosticTable(summary, config)]
     if state["inputs"]["athletes"]:
         lines += athleteTable(summary, config)
+    if "temporalFill" in summary:
+        lines += fillTables(summary, state)
     if state.get("examples"):
         lines += ["## Examples", "", "Magenta: reference court and annotated landmarks. Green/red: "
                   "accepted/rejected predicted court; circles are inlier/outlier landmark candidates. Inset: "
