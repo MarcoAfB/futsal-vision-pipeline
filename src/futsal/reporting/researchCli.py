@@ -44,6 +44,13 @@ def addResearchCommands(commands):
     fill.add_argument("--playerEvaluationDir", type=Path, help="Athlete evaluation used by the homography evaluation.")
     fill.add_argument("--config", type=Path, default=Path("configs/evaluation/homographyFill.yaml"))
 
+    ptz = commands.add_parser("estimatePtzHomography",
+                              help="Estimate fixed-centre PTZ camera homographies for non-verified validation frames.")
+    for name in ("homographyEvaluationDir", "courtEvaluationDir", "outputDir"):
+        ptz.add_argument(f"--{name}", type=Path, required=True)
+    ptz.add_argument("--playerEvaluationDir", type=Path, help="Athlete evaluation used by the homography evaluation.")
+    ptz.add_argument("--config", type=Path, default=Path("configs/evaluation/ptzCamera.yaml"))
+
     distance = commands.add_parser("measureTrackDistance", help="Measure observed athlete track distances from sealed validation evidence.")
     for name in ("trackingDir", "homographyEvaluationDir", "outputDir"):
         distance.add_argument(f"--{name}", type=Path, required=True)
@@ -183,6 +190,15 @@ def handleResearchCommand(arguments):
                                 arguments.config, playerEvaluationDir=arguments.playerEvaluationDir)
         path = renderReport(arguments.outputDir)
         print(f"Temporal homography fill: {result['status']}; report: {path}")
+        return 0 if result["status"] == "completed" else 1
+    if arguments.command == "estimatePtzHomography":
+        from futsal.evaluation.ptzRun import estimatePtzHomography
+
+        result = estimatePtzHomography(arguments.homographyEvaluationDir, arguments.courtEvaluationDir,
+                                       arguments.outputDir, arguments.config,
+                                       playerEvaluationDir=arguments.playerEvaluationDir)
+        path = renderReport(arguments.outputDir)
+        print(f"PTZ camera homographies: {result['status']}; report: {path}")
         return 0 if result["status"] == "completed" else 1
     if arguments.command == "measureTrackDistance":
         from futsal.evaluation.trackDistance import measureTrackDistance

@@ -1,0 +1,16 @@
+# Fixed-centre pan-tilt-zoom camera per validation sequence (matchId, sourceId).
+# Fixed on 2026-12-10 before any PTZ accuracy result. The spread of camera centres
+# decomposed from seed 44 verified predictions, the anchor agreement and the PTZ
+# status counts were inspected on validation predictions (not labels) while the
+# method was developed.
+schemaVersion: 1
+# Verified anchor frames needed to fix the camera centre of a sequence.
+minAnchorFrames: 10
+# Fraction of anchors whose PTZ refit is ptzVerified and keeps their own inliers.
+minAnchorAgreement: 0.8
+# A landmark is an inlier within this fraction of the image diagonal (the
+# inlier threshold of homography.yaml).
+candidateToleranceDiagonal: 0.01
+# Plausible focal lengths: anchor minimum divided by and maximum multiplied by this factor.
+focalMarginFactor: 1.25
+focalGridSteps: 200

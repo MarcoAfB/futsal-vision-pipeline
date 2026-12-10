@@ -11,9 +11,9 @@ from futsal.evaluation.homographyMetrics import (
     acceptedMatrix,
     athleteErrors,
     distribution,
+    fillPolicies,
     frameP90,
     geometryOutcome,
-    positionPolicies,
     rate,
 )
 from futsal.evaluation.homographyRun import athleteInputs, finiteNumber, sealedStage
@@ -176,11 +176,11 @@ def fillGroup(rows, athleteRows, config, fillConfig):
                                   "falseValid": sum(fillP90(fill) is None or fillP90(fill) > config["falseValidP90Meters"]
                                                     for fill in fills if fill["status"] == status)}
                          for status in fillStatuses},
-        "policies": {name: policyRates(frames, statuses, config) for name, statuses in positionPolicies.items()},
+        "policies": {name: policyRates(frames, statuses, config) for name, statuses in fillPolicies.items()},
         "athletes": {"truthAvailable": len(athletes), **{name: athleteRates(athletes, statuses, config)
-                                                         for name, statuses in positionPolicies.items()}},
+                                                         for name, statuses in fillPolicies.items()}},
         "gapSensitivity": {str(gap): policyRates([effectiveFrame(row, gap) for row in cohort],
-                                                 positionPolicies["interpolatedChecked"], config)
+                                                 fillPolicies["interpolatedChecked"], config)
                            for gap in fillConfig["diagnosticMaxGapFrames"]}}
 
 
