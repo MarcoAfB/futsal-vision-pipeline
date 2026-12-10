@@ -213,7 +213,8 @@ def estimatePtzHomography(homographyEvaluationDir, courtEvaluationDir, outputDir
                 if filled else {}),
              "ptzCamera": {"configuration": ptzConfig, "configurationEvidence": ptzEvidence,
                            "sequenceKey": ["matchId", "sourceId"],
-                           "primaryPolicy": "ptzVerifiedInterpolatedChecked" if filled else "ptzVerified"},
+                           # Fill before PTZ was selected on validation by the rule in docs/ptzCamera.md.
+                           "primaryPolicy": "interpolatedCheckedPtzVerified" if filled else "ptzVerified"},
              "courtGeometry": parent["courtGeometry"]}
     saveEvaluation(outputDir, state)
     try:

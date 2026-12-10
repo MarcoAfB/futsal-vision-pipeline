@@ -141,7 +141,7 @@ def testPtzOnAFilledEvaluationKeepsItsFillsAndAddsCameraEstimates(archives, tmp_
     assert overall["anchorRefit"]["agree"] == overall["anchorRefit"]["anchors"] == 12
     assert overall["ptzAndCheckedFill"]["frames"] == 2
     assert overall["athletes"]["ptzVerified"]["positions"] == 3 * 15
-    assert state["ptzCamera"]["primaryPolicy"] == "ptzVerifiedInterpolatedChecked"
+    assert state["ptzCamera"]["primaryPolicy"] == "interpolatedCheckedPtzVerified"
 
 
 def testPtzOnAnUnfilledEvaluationUsesOnlyVerifiedAndPtzPolicies(archives, tmp_path):
@@ -171,7 +171,7 @@ def testReportAddsPtzTablesAndNamesTheFillParent(archives, tmp_path):
     fill, camera = report.index("## Temporal fill"), report.index("## PTZ camera")
 
     assert f"contract `{contractId(archives['parent'])}`. Configuration" in report[fill:camera]
-    assert "Primary position policy: **ptzVerifiedInterpolatedChecked**" in report[camera:]
+    assert "Primary position policy: **interpolatedCheckedPtzVerified**" in report[camera:]
     assert "| match01 | video01 | 12 | 12 | (20.00, 34.00, -9.00) |" in report
     assert "| match01 | video02 | 0 | 0 | N/A |" in report and "tooFewAnchors |" in report
     assert "| all | 3 / 0.00 / 0 | 1 / 0.00 / 0 | 1 / N/A / 0 |" in report

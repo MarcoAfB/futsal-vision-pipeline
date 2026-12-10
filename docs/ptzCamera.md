@@ -94,8 +94,8 @@ refits, and frames that have both a `ptzVerified` estimate and a checked fill.
 | --- | --- |
 | `ptzVerified` | verified frames, or `ptzVerified` estimates |
 | `ptz` | also `ptzMinimal` estimates |
-| `ptzVerifiedInterpolatedChecked` | verified frames, `ptzVerified` estimates, then checked fills; the primary policy of a filled parent |
-| `interpolatedCheckedPtzVerified` | verified frames, checked fills, then `ptzVerified` estimates |
+| `ptzVerifiedInterpolatedChecked` | verified frames, `ptzVerified` estimates, then checked fills |
+| `interpolatedCheckedPtzVerified` | verified frames, checked fills, then `ptzVerified` estimates; the primary policy of a filled parent |
 
 The order of a policy's statuses is its precedence: the first status that one of
 the frame's estimates has supplies the position.
@@ -132,6 +132,11 @@ a rule fixed before the fill-first policy was evaluated:
   reported but do not decide;
 - the selected policy is then frozen and reapplied to later court checkpoints
   without a new selection.
+
+The rule selected the fill-first policy, with a false-valid rate just below the
+limit; the PTZ-first policy exceeded it. The fill-first policy is now the primary
+policy of a PTZ evaluation of a filled parent; `ptzVerified` remains the primary
+policy of an unfilled parent.
 
 The rule is not blind. It was set after the overlap diagnostic was seen, which
 already implied its outcome, and the 2.5% limit sits just above the false-valid
