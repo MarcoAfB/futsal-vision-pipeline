@@ -109,3 +109,5 @@ synthetic directory, so the only difference is augmentation. With
 `--batchRecovery fixed`, a memory failure at batch 4 stops the run instead of
 silently lowering the batch. Retry both runs the same way with
 `--memoryRetryFrom`.
+
+The augmented run is repeated with further seeds in [courtSeeds.md](courtSeeds.md).

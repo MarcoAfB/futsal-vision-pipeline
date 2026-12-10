@@ -12,7 +12,8 @@ Train one ball and generic player detector on naturally mixed public/own data
 with the [mixed ball-player workflow](docs/ballPlayerMixed.md). It reuses the
 mixed recipe, own validation and full shuffled epoch coverage audits.
 The [seed replicates](docs/mixedSeeds.md) repeat the mixed ball + player, ball and
-player profiles with further seeds to measure training variability.
+player profiles with further seeds to measure training variability. The
+[court seed replicates](docs/courtSeeds.md) do the same for the augmented court model.
 
 The [player-only curriculum](docs/playerCurriculum.md) trains independent YOLO26
 n/s/m/l/x detectors through 1/2/4 athlete classes, without ball targets, using

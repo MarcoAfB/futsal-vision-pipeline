@@ -81,3 +81,5 @@ the replicate results.
 Seeds measure training variability on the same three validation matches. They do not add
 independent matches. The seed42 ball + player and player models were trained from an uncommitted
 checkout. That difference should be stated when they are pooled with clean replicates.
+
+The augmented court model has its own seed queue, described in [courtSeeds.md](courtSeeds.md).
