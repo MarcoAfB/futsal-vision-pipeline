@@ -26,7 +26,8 @@ fillPolicies = {"verified": ("verified",), "interpolatedChecked": ("verified", "
                 "interpolated": ("verified", "interpolatedChecked", "interpolatedUnchecked")}
 positionPolicies = {**fillPolicies, "ptzVerified": ("verified", "ptzVerified"),
                     "ptz": ("verified", "ptzVerified", "ptzMinimal"),
-                    "ptzVerifiedInterpolatedChecked": ("verified", "ptzVerified", "interpolatedChecked")}
+                    "ptzVerifiedInterpolatedChecked": ("verified", "ptzVerified", "interpolatedChecked"),
+                    "interpolatedCheckedPtzVerified": ("verified", "interpolatedChecked", "ptzVerified")}
 positionStatuses = {status for statuses in positionPolicies.values() for status in statuses}
 
 
@@ -51,17 +52,29 @@ def acceptedMatrix(estimate):
     return np.asarray(estimate["courtToImage"]) if estimate["status"] in acceptedStatuses else None
 
 
+def estimateStatuses(row):
+    return {key: (row.get(key) or {}).get("status") for key in ("prediction", "ptz", "fill")}
+
+
+def policySource(statuses, available):
+    """Key of the estimate a policy uses: the first of its statuses, in order, that an available estimate has.
+
+    Each status belongs to one kind of estimate (own prediction, PTZ or fill), so the order of a
+    policy's statuses is its precedence; every policy starts with the frame's own verified status.
+    """
+    for status in statuses:
+        for key, current in available.items():
+            if current == status:
+                return key
+    return None
+
+
 def positionHomography(row, policy):
-    """Estimate used for positions: the frame's own verified prediction, else its PTZ estimate, else its temporal
-    fill, each only when the policy accepts its status; otherwise the frame's own prediction."""
-    prediction = row["prediction"]
-    if prediction["status"] == "verified":
-        return prediction
-    for key in ("ptz", "fill"):
-        estimate = row.get(key)
-        if estimate and estimate["status"] in positionPolicies[policy]:
-            return {"status": estimate["status"], "courtToImage": estimate["courtToImage"]}
-    return prediction
+    """Estimate used for positions under a policy; the frame's own prediction when none is accepted."""
+    key = policySource(positionPolicies[policy], estimateStatuses(row))
+    if key in (None, "prediction"):
+        return row["prediction"]
+    return {"status": row[key]["status"], "courtToImage": row[key]["courtToImage"]}
 
 
 def referenceCorrespondences(reference, court):

@@ -137,7 +137,7 @@ def testPtzOnAFilledEvaluationKeepsItsFillsAndAddsCameraEstimates(archives, tmp_
     overall = summary["overall"]
     assert {name: item["accepted"] for name, item in overall["policies"].items()} == {
         "verified": 12, "interpolatedChecked": 16, "interpolated": 16, "ptzVerified": 15, "ptz": 16,
-        "ptzVerifiedInterpolatedChecked": 17}
+        "ptzVerifiedInterpolatedChecked": 17, "interpolatedCheckedPtzVerified": 17}
     assert overall["anchorRefit"]["agree"] == overall["anchorRefit"]["anchors"] == 12
     assert overall["ptzAndCheckedFill"]["frames"] == 2
     assert overall["athletes"]["ptzVerified"]["positions"] == 3 * 15

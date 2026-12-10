@@ -196,7 +196,7 @@ def testPtzEstimatesComeBeforeFillsButNeverReplaceVerifiedFrames(distanceInputs,
     sealEvaluation(geometry, {**state, "temporalFill": {}, "ptzCamera": {}})
 
     positions = {}
-    for policy in ("ptzVerified", "ptz", "ptzVerifiedInterpolatedChecked"):
+    for policy in ("ptzVerified", "ptz", "ptzVerifiedInterpolatedChecked", "interpolatedCheckedPtzVerified"):
         measureTrackDistance(tracking, "player_botsort", geometry, tmp_path / policy, policy)
         rows = {row["frameIndex"]: row for row in csvRows(tmp_path / policy / "evidence/positions.csv")
                 if row["trackId"] == "1"}
@@ -204,5 +204,6 @@ def testPtzEstimatesComeBeforeFillsButNeverReplaceVerifiedFrames(distanceInputs,
     counts = readJson(tmp_path / "ptzVerifiedInterpolatedChecked/evidence/summary.json")["byMatch"]["match01"]["counts"]
 
     assert positions == {"ptzVerified": ("2.0", "minimalHomography", "5.0"), "ptz": ("2.0", "4.75", "5.0"),
-                         "ptzVerifiedInterpolatedChecked": ("2.0", "9.5", "5.0")}
+                         "ptzVerifiedInterpolatedChecked": ("2.0", "9.5", "5.0"),
+                         "interpolatedCheckedPtzVerified": ("2.0", "9.5", "10.0")}
     assert (counts["ptzVerifiedFrames"], counts["interpolatedCheckedFrames"]) == (1, 1)

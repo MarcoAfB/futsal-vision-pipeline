@@ -12,8 +12,10 @@ from futsal.evaluation.homographyMetrics import (
     acceptedMatrix,
     athleteErrors,
     distribution,
+    estimateStatuses,
     frameP90,
     geometryOutcome,
+    policySource,
     positionPolicies,
     rate,
 )
@@ -121,23 +123,17 @@ def ptzRows(rows, athleteRows, references, athletes, geometry, config):
 
 
 def effectiveFrame(row, statuses):
-    """Status and grid p90 of the estimate a policy uses: own verified, then PTZ, then the temporal fill."""
-    if row["prediction"]["status"] == "verified":
-        return "verified", frameP90(row)
-    for key in ("ptz", "fill"):
-        estimate = row.get(key)
-        if estimate and estimate["status"] in statuses:
-            return estimate["status"], fillP90(estimate)
-    return row["prediction"]["status"], None
+    """Status and grid p90 of the estimate a policy uses, in the precedence of its statuses."""
+    key = policySource(statuses, estimateStatuses(row))
+    if key is None:
+        return row["prediction"]["status"], None
+    return row[key]["status"], frameP90(row) if key == "prediction" else fillP90(row[key])
 
 
 def athleteError(row, statuses):
-    if row["predictionStatus"] == "verified":
-        return row["endToEndMeters"]
-    for key in ("ptz", "fill"):
-        if row.get(f"{key}Status") in statuses:
-            return row[f"{key}EndToEndMeters"]
-    return None
+    key = policySource(statuses, {"prediction": row["predictionStatus"], "ptz": row.get("ptzStatus"),
+                                  "fill": row.get("fillStatus")})
+    return None if key is None else row["endToEndMeters" if key == "prediction" else f"{key}EndToEndMeters"]
 
 
 def athleteRates(rows, statuses, config):
