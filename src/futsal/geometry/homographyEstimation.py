@@ -67,6 +67,21 @@ def hullFraction(points, dimensions):
     return float(cv2.contourArea(hull)) / (dimensions[0] * dimensions[1])
 
 
+def orientationReasons(matrix, court):
+    reasons = []
+    _, scale = projectPoints(matrix, court)
+    if np.any(scale <= 0):
+        reasons.append("pointsBehindCamera")
+    local = jacobians(matrix, court)
+    # Court x points toward Side B and y toward the camera; the image keeps
+    # that handedness, so a mirrored Side A/B or upper/lower labelling flips it.
+    if np.any(np.linalg.det(local) <= 0):
+        reasons.append("orientationReversed")
+    if np.any(local[:, 1, 1] <= 0):
+        reasons.append("farNearInverted")
+    return reasons
+
+
 def gateReasons(matrix, court, image, inliers, dimensions, config):
     errors = reprojectionErrors(matrix, court, image)
     rmse = float(np.sqrt(np.mean(errors[inliers] ** 2)))
@@ -75,16 +90,7 @@ def gateReasons(matrix, court, image, inliers, dimensions, config):
         reasons.append("inlierRmseHigh")
     if hullFraction(image[inliers], dimensions) < config["minImageHullFraction"]:
         reasons.append("insufficientImageSpread")
-    _, scale = projectPoints(matrix, court[inliers])
-    if np.any(scale <= 0):
-        reasons.append("pointsBehindCamera")
-    local = jacobians(matrix, court[inliers])
-    # Court x points toward Side B and y toward the camera; the image keeps
-    # that handedness, so a mirrored Side A/B or upper/lower labelling flips it.
-    if np.any(np.linalg.det(local) <= 0):
-        reasons.append("orientationReversed")
-    if np.any(local[:, 1, 1] <= 0):
-        reasons.append("farNearInverted")
+    reasons += orientationReasons(matrix, court[inliers])
     return reasons, errors, rmse
 
 

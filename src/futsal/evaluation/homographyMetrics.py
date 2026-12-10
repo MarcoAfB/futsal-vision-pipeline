@@ -17,6 +17,7 @@ from futsal.geometry.homographyEstimation import (
     hasGeneralSubset,
     orientedHomography,
 )
+from futsal.geometry.homographyInterpolation import courtGrid
 
 athleteClasses = {"player", "outfieldPlayerTeamA", "outfieldPlayerTeamB", "goalkeeperTeamA",
                   "goalkeeperTeamB"}
@@ -101,12 +102,6 @@ def predictedHomography(prediction, court, dimensions, config, confidence):
     for item, inlier, residual in zip(candidates, inliers, residuals, strict=True):
         item.update(inlier=inlier, residualPixels=residual)
     return {**estimate, "candidates": candidates}
-
-
-def courtGrid(court, step):
-    xs = np.arange(0.0, court["length"] + step / 2, step)
-    ys = np.arange(0.0, court["width"] + step / 2, step)
-    return np.array([(x, y) for y in ys for x in xs])
 
 
 def gridErrors(referenceMatrix, predictedMatrix, court, dimensions, step):
