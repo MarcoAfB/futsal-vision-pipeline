@@ -7,7 +7,7 @@ import numpy as np
 from futsal.datasets.datasetFiles import stagedDirectory, writeJson
 from futsal.evaluation.evaluationData import readJsonLines, validateResearchOutput
 from futsal.evaluation.evaluationRun import sealEvaluation
-from futsal.evaluation.homographyMetrics import athleteClasses
+from futsal.evaluation.homographyMetrics import athleteClasses, positionHomography, positionPolicies
 from futsal.evaluation.trackingRun import sealedTrackingEvidence
 from futsal.geometry.courtProjection import groundPoints, imageToCourt, insideCourt
 from futsal.reporting.researchReport import verifyEvaluation, writeCsv
@@ -37,12 +37,20 @@ def alignedHomographies(references, rows):
     return aligned
 
 
+def checkPolicy(policy, homographyState):
+    if policy not in positionPolicies:
+        raise ValueError(f"Unknown homography policy {policy!r}; expected one of {sorted(positionPolicies)}.")
+    if policy != "verified" and "parentHomography" not in homographyState.get("inputs", {}):
+        raise ValueError("Interpolated homography policies require a temporally filled homography evaluation.")
+
+
 def projectPositions(boxes, prediction, height, court, margin):
     if not boxes:
         return []
     if prediction is None:
         return [("missingHomography", None)] * len(boxes)
-    if prediction["status"] != "verified":
+    # Callers select the estimate with positionHomography; minimal and rejected ones never give positions.
+    if prediction["status"] not in positionPolicies["interpolated"]:
         return [(f"{prediction['status']}Homography", None)] * len(boxes)
 
     try:
@@ -94,16 +102,19 @@ def measureTrajectory(observations):
             "observedDistanceMeters": math.fsum(steps) if steps else None}
 
 
-def measureTrajectories(selection, predictions, homographies, geometry, margin, confidence):
+def measureTrajectories(selection, predictions, homographies, geometry, margin, confidence, policy="verified"):
     segments = {row["segmentId"]: {**row, "counts": Counter(), "positionExclusions": Counter()}
                 for row in selection["segments"]}
     tracks = defaultdict(list)
     for ref, tracked, homography in zip(selection["references"], predictions, homographies, strict=True):
         segment = segments[ref["segmentId"]]
         counts = segment["counts"]
-        prediction = None if homography is None else homography["prediction"]
+        own = None if homography is None else homography["prediction"]
+        prediction = None if homography is None else positionHomography(homography, policy)
         counts["trackingFrames"] += 1
-        counts["missingHomographyFrames" if prediction is None else f"{prediction['status']}Frames"] += 1
+        counts["missingHomographyFrames" if own is None else f"{own['status']}Frames"] += 1
+        if prediction is not own:
+            counts[f"{prediction['status']}Frames"] += 1
         detections = [item for item in tracked["detections"]
                       if item["className"] in athleteClasses and item["confidence"] >= confidence]
         court = geometry["matchDimensions"].get(ref["matchId"], geometry["defaultDimensions"])
@@ -154,7 +165,7 @@ def coverageSummary(segments, geometry):
     return {"byMatch": matches, "bySegment": list(segments.values())}
 
 
-def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, outputDir):
+def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, outputDir, homographyPolicy="verified"):
     startedAt = utcNow()
     trackingDir, homographyDir = Path(trackingDir).resolve(), Path(homographyEvaluationDir).resolve()
     outputDir = validateResearchOutput(outputDir, [trackingDir, homographyDir])
@@ -165,16 +176,19 @@ def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, output
     if (homography.get("kind") != "homographyEvaluation" or homography["status"] != "completed"
             or homography.get("testEvaluated") is not False):
         raise ValueError("Track distance requires a completed validation-only homography evaluation.")
+    checkPolicy(homographyPolicy, homography)
     aligned = alignedHomographies(selected["references"], readJsonLines(homographyDir / "evidence/frames.jsonl"))
     geometry = homography["courtGeometry"]
     margin = homography["configuration"]["courtMarginMeters"]
     confidence = protocol["operationalConfidence"]
-    positions, distances, summary = measureTrajectories(selected, predictions, aligned, geometry, margin, confidence)
+    positions, distances, summary = measureTrajectories(selected, predictions, aligned, geometry, margin, confidence,
+                                                        homographyPolicy)
     state = {"schemaVersion": 1, "kind": "trackDistance", "status": "completed", "startedAt": startedAt,
              "purpose": "observedTrackDistance", "selection": "sealedValidation", "testEvaluated": False,
              "inputs": {"tracking": tracking, "homography": {"directory": str(homographyDir),
                          "contractId": seal["contractId"], "evaluationSha256": seal["evaluationSha256"]}},
-             "method": {"operationalConfidence": confidence, "homographyStatus": "verified",
+             "method": {"operationalConfidence": confidence, "homographyPolicy": homographyPolicy,
+                        "homographyStatuses": list(positionPolicies[homographyPolicy]),
                         "courtMarginMeters": margin, "bottomBorderTolerancePixels": bottomBorderTolerancePixels,
                         "frameStep": 1}}
     with stagedDirectory(outputDir, trackingDir, [homographyDir]) as stage:

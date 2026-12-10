@@ -47,6 +47,14 @@ def acceptedMatrix(estimate):
     return np.asarray(estimate["courtToImage"]) if estimate["status"] in acceptedStatuses else None
 
 
+def positionHomography(row, policy):
+    """Estimate used for positions: the frame's own prediction, or its temporal fill when the policy accepts it."""
+    prediction, fill = row["prediction"], row.get("fill")
+    if prediction["status"] != "verified" and fill and fill["status"] in positionPolicies[policy]:
+        return {"status": fill["status"], "courtToImage": fill["courtToImage"]}
+    return prediction
+
+
 def referenceCorrespondences(reference, court):
     targets = [target for target in reference["targets"]
                if target["className"] in court["landmarks"] and target["point"] is not None]

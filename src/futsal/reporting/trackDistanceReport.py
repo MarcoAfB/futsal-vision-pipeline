@@ -12,7 +12,18 @@ coverageHeaders = ["Tracking frames", "Verified homographies", "Minimal", "Rejec
                    "Measured steps"]
 
 
-def coverageValues(row):
+def fillStatuses(method):
+    return [status for status in method.get("homographyStatuses", ["verified"]) if status != "verified"]
+
+
+def homographyText(method):
+    if not fillStatuses(method):
+        return "the frame's verified predicted homography"
+    return (f"the frame's verified predicted homography or, when it has none, its temporal fill with status "
+            f"{' or '.join(fillStatuses(method))} (policy `{method['homographyPolicy']}`)")
+
+
+def coverageValues(row, fills=()):
     counts = row["counts"]
     measured = counts.get("measuredTracks", 0)
     tracks = counts.get("tracks", 0)
@@ -20,30 +31,32 @@ def coverageValues(row):
                                             "rejectedFrames", "missingHomographyFrames", "framesWithPosition")] + [
         f"{counts.get('validPositions', 0)} / {counts.get('observations', 0)}",
         f"{measured} / {tracks}" if measured else f"Unavailable (0 / {tracks})", counts.get("measuredSteps", 0),
-    ]
+    ] + [counts.get(f"{status}Frames", 0) for status in fills]
 
 
 def distanceMarkdown(summary, state):
     tracking, homography = (state["inputs"][key] for key in ("tracking", "homography"))
     method = state["method"]
+    fills = fillStatuses(method)
+    headers = [*coverageHeaders, *(f"Used {status}" for status in fills)]
     lines = ["# Observed athlete track distance", "",
              f"Own validation. Tracker condition `{tracking['conditionId']}`.", "",
              f"Tracking contract `{tracking['contractId']}`. Homography contract `{homography['contractId']}`.", "",
              f"The confidence threshold is {method['operationalConfidence']}. The bottom centre of each athlete box "
-             f"uses the frame's verified predicted homography. Positions outside the court plus a "
+             f"uses {homographyText(method)}. Positions outside the court plus a "
              f"{method['courtMarginMeters']} m margin are excluded. Distances sum steps between valid positions "
              "in consecutive frames of the same segment and track.", "",
              "These exploratory distances describe local tracker trajectories. Box and projection jitter can inflate "
              "the summed distance. Segments with pending cut review may contain unmarked camera cuts.", "",
              "## Coverage by match", ""]
-    lines += markdownTable(["Match", "Cut review", "Court dimensions (m)", "Dimensions source", *coverageHeaders], [
+    lines += markdownTable(["Match", "Cut review", "Court dimensions (m)", "Dimensions source", *headers], [
         [matchId, ", ".join(row["cutStatuses"]),
          f"{row['courtDimensions']['length']:g} x {row['courtDimensions']['width']:g}", row["dimensionSource"],
-         *coverageValues(row)] for matchId, row in summary["byMatch"].items()
+         *coverageValues(row, fills)] for matchId, row in summary["byMatch"].items()
     ])
     lines += ["## Coverage by segment", ""]
-    lines += markdownTable(["Match", "Segment", "Cut review", *coverageHeaders], [
-        [row["matchId"], row["segmentId"], row["internalCutsStatus"], *coverageValues(row)]
+    lines += markdownTable(["Match", "Segment", "Cut review", *headers], [
+        [row["matchId"], row["segmentId"], row["internalCutsStatus"], *coverageValues(row, fills)]
         for row in summary["bySegment"]
     ])
     lines += ["## Excluded athlete positions", ""]

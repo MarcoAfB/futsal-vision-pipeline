@@ -154,3 +154,29 @@ def testTrackDistanceValidatesCourtBoundsAndProjection():
         assert projectPositions(boxes, homography(matrix=matrix), 100, court, 2) == [
             ("invalidProjection", None), ("invalidProjection", None),
         ]
+
+
+def testHomographyPoliciesUseOnlyTheTemporalFillsTheyAccept(distanceInputs, tmp_path):
+    tracking, geometry = distanceInputs
+    with pytest.raises(ValueError, match="temporally filled"):
+        measureTrackDistance(tracking, "player_botsort", geometry, tmp_path / "refused", "interpolatedChecked")
+    path = geometry / "evidence/frames.jsonl"
+    fills = {0: "interpolatedChecked", 6: "interpolatedUnchecked", 7: "interpolatedChecked"}
+    writeJsonLines(path, [{**row, "fill": homography(fills[row["frameIndex"]], [[2, 0, 0], [0, 2, 0], [0, 0, 1]])
+                           if row["frameIndex"] in fills else None} for row in readJsonLines(path)])
+    state = readJson(geometry / "evaluation.json")
+    sealEvaluation(geometry, {**state, "inputs": {"parentHomography": {"contractId": "parent"}}})
+
+    statuses = {}
+    for policy in ("verified", "interpolatedChecked", "interpolated"):
+        measureTrackDistance(tracking, "player_botsort", geometry, tmp_path / policy, policy)
+        positions = {row["frameIndex"]: row for row in csvRows(tmp_path / policy / "evidence/positions.csv")
+                     if row["trackId"] == "1"}
+        statuses[policy] = tuple(positions[frame]["positionStatus"] for frame in ("6", "7"))
+        assert positions["0"]["courtXMeters"] == "2.0"
+    counts = readJson(tmp_path / "interpolatedChecked/evidence/summary.json")["byMatch"]["match01"]["counts"]
+
+    assert statuses == {"verified": ("minimalHomography", "rejectedHomography"),
+                        "interpolatedChecked": ("minimalHomography", "valid"), "interpolated": ("valid", "valid")}
+    assert (counts["rejectedFrames"], counts["interpolatedCheckedFrames"]) == (1, 1)
+    assert verifyEvaluation(tmp_path / "interpolated")[0]["method"]["homographyPolicy"] == "interpolated"

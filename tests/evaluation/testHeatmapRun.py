@@ -220,3 +220,30 @@ def testHeatmapCliDrawsFiguresAndReplaysReport(heatmapInputs, tmp_path, monkeypa
     assert main(["reportRun", "--evaluationDir", str(output), "--outputDir", str(replay)]) == 0
     assert (output / "report.md").read_bytes() == (replay / "report.md").read_bytes()
     assert verifyEvaluation(replay)[1] == verifyEvaluation(output)[1]
+
+
+def filledHomography(root, parent, parentContractId):
+    (root / "evidence").mkdir(parents=True)
+    writeJsonLines(root / "evidence/frames.jsonl", [
+        {**row, "fill": {"status": "interpolatedChecked", "courtToImage": identity} if row["frameIndex"] == 3 else None}
+        for row in readJsonLines(parent / "evidence/frames.jsonl")])
+    sealEvaluation(root, {**readJson(parent / "evaluation.json"),
+                          "inputs": {"parentHomography": {"contractId": parentContractId}}})
+    return root
+
+
+def testHeatmapsUseCheckedFillsOfTheTeamHomographyOnly(heatmapInputs, tmp_path):
+    roots = heatmapInputs
+    filled = filledHomography(tmp_path / "filled", roots["homography"], contractId(roots["homography"]))
+    state = buildHeatmaps(roots["tracking"], "player_botsort", filled, roots["features"], roots["teams"],
+                          tmp_path / "output", config, referenceEvaluationDir=roots["detailed"],
+                          homographyPolicy="interpolatedChecked")
+    positions = csvRows(tmp_path / "output/evidence/positions.csv")
+
+    assert state["method"]["homographyStatuses"] == ["verified", "interpolatedChecked"]
+    assert [row["positionStatus"] for row in positions if row["frameIndex"] == "3"] == ["valid"]
+    assert {row["frameIndex"] for row in positions if row["commonGeometry"] == "True"} == {"0", "1", "3"}
+    unrelated = filledHomography(tmp_path / "unrelated", roots["homography"], "otherContract")
+    with pytest.raises(ValueError, match="different homography evaluation"):
+        buildHeatmaps(roots["tracking"], "player_botsort", unrelated, roots["features"], roots["teams"],
+                      tmp_path / "refused", config, homographyPolicy="interpolatedChecked")

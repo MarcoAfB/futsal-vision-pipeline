@@ -12,6 +12,7 @@ from futsal.geometry.courtModel import courtPolylines
 from futsal.reporting.report import atomicWrite
 from futsal.reporting.researchFigures import plotting, saveFigure
 from futsal.reporting.researchReport import markdownTable, verifyEvaluation
+from futsal.reporting.trackDistanceReport import fillStatuses, homographyText
 from futsal.training.trainingRun import fileEvidence, utcNow
 
 figureGroups = ("teamA", "teamB", "all")
@@ -122,7 +123,7 @@ def matchFigures(root, state, summary, matchId):
     return figures
 
 
-def coverageTable(summary):
+def coverageTable(summary, fills=()):
     rows = []
     for matchId, match in summary["byMatch"].items():
         frames, predicted, reference = match["frames"], match["predicted"], match["reference"]
@@ -133,10 +134,12 @@ def coverageTable(summary):
                      predicted["positionStatuses"].get("valid", 0), predicted["unassignedValidPositions"],
                      "N/A" if reference is None else reference["positionStatuses"].get("valid", 0),
                      match["teamNamingSource"] or "N/A",
-                     f"{court['length']:g} x {court['width']:g} ({court['dimensionSource']})"])
+                     f"{court['length']:g} x {court['width']:g} ({court['dimensionSource']})",
+                     *(frames["predictedHomography"].get(status, 0) for status in fills)])
     return markdownTable(["Match", "Tracking frames", "Verified predicted homographies",
                           "Verified reference homographies", "Common-geometry frames", "Predicted valid positions",
-                          "Without team label", "Reference valid positions", "Team naming", "Court (m)"], rows)
+                          "Without team label", "Reference valid positions", "Team naming", "Court (m)",
+                          *(f"Used {status}" for status in fills)], rows)
 
 
 def comparisonTable(rows, cohort):
@@ -159,13 +162,13 @@ def heatmapMarkdown(root, state, figures):
              f"`{tracking['contractId']}`, homography contract `{state['inputs']['homography']['contractId']}`, team "
              f"evaluation contract `{state['inputs']['teamEvaluation']['contractId']}`.", "",
              f"Each athlete-frame observation at confidence {method['operationalConfidence']} or more counts once. "
-             "Positions use the bottom centre of the box and the frame's verified homography; clipped feet and "
+             f"Positions use the bottom centre of the box and {homographyText(method)}; clipped feet and "
              f"positions beyond a {method['courtMarginMeters']} m margin are excluded. Shares are of observations, "
              "not of time. Team A/B names are per match and are not court Side A/B.", "",
              f"Zone metrics use {configuration['zoneCellMeters']:g} m zones. Figures use "
              f"{configuration['displayCellMeters']:g} m cells smoothed with a "
              f"{configuration['smoothingSigmaMeters']:g} m Gaussian and do not enter the metrics.", "",
-             "## Coverage by match", "", *coverageTable(summary)]
+             "## Coverage by match", "", *coverageTable(summary, fillStatuses(method))]
     if "references" in state["inputs"]:
         lines += ["## Predicted versus reference occupancy", "",
                   "The reference projects the feet of annotated detailed athletes with the reference homography. "

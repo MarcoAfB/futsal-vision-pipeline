@@ -3,6 +3,9 @@ from pathlib import Path
 
 from futsal.datasets.datasetFiles import readJson, writeJson
 
+policyNames = ("verified", "interpolatedChecked", "interpolated")
+policyHelp = "Homographies used for positions; interpolated policies need a fillHomography archive."
+
 
 def addResearchCommands(commands):
     from futsal.evaluation.modelComparison import comparisonModes
@@ -45,6 +48,7 @@ def addResearchCommands(commands):
     for name in ("trackingDir", "homographyEvaluationDir", "outputDir"):
         distance.add_argument(f"--{name}", type=Path, required=True)
     distance.add_argument("--condition", required=True)
+    distance.add_argument("--homographyPolicy", choices=policyNames, default="verified", help=policyHelp)
 
     heatmaps = commands.add_parser("buildHeatmaps",
                                    help="Build team and track court heatmaps from sealed validation evidence.")
@@ -54,6 +58,7 @@ def addResearchCommands(commands):
     heatmaps.add_argument("--referenceEvaluationDir", type=Path,
                           help="Detailed athlete references of the team evaluation; enables the reference comparison.")
     heatmaps.add_argument("--config", type=Path, default=Path("configs/evaluation/heatmaps.yaml"))
+    heatmaps.add_argument("--homographyPolicy", choices=policyNames, default="verified", help=policyHelp)
 
     possession = commands.add_parser("measurePossession",
                                      help="Measure team ball possession from sealed validation tracking.")
@@ -182,8 +187,8 @@ def handleResearchCommand(arguments):
     if arguments.command == "measureTrackDistance":
         from futsal.evaluation.trackDistance import measureTrackDistance
 
-        measureTrackDistance(arguments.trackingDir, arguments.condition,
-                             arguments.homographyEvaluationDir, arguments.outputDir)
+        measureTrackDistance(arguments.trackingDir, arguments.condition, arguments.homographyEvaluationDir,
+                             arguments.outputDir, arguments.homographyPolicy)
         path = renderReport(arguments.outputDir)
         print(f"Track distances: {path}")
         return 0
@@ -192,7 +197,8 @@ def handleResearchCommand(arguments):
 
         buildHeatmaps(arguments.trackingDir, arguments.condition, arguments.homographyEvaluationDir,
                       arguments.teamFeaturesDir, arguments.teamEvaluationDir, arguments.outputDir, arguments.config,
-                      referenceEvaluationDir=arguments.referenceEvaluationDir)
+                      referenceEvaluationDir=arguments.referenceEvaluationDir,
+                      homographyPolicy=arguments.homographyPolicy)
         path = renderReport(arguments.outputDir)
         print(f"Court heatmaps: {path}")
         return 0

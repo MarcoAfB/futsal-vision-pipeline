@@ -16,12 +16,13 @@ from futsal.evaluation.courtHeatmaps import (
 )
 from futsal.evaluation.evaluationData import readJsonLines, validateResearchOutput
 from futsal.evaluation.evaluationRun import sealEvaluation
-from futsal.evaluation.homographyMetrics import athleteClasses
+from futsal.evaluation.homographyMetrics import athleteClasses, positionHomography, positionPolicies
 from futsal.evaluation.teamMetrics import athleteClassNames, athleteRecord
 from futsal.evaluation.teamRun import sealedKind
 from futsal.evaluation.trackDistance import (
     alignedHomographies,
     bottomBorderTolerancePixels,
+    checkPolicy,
     measureTrajectories,
     projectPositions,
 )
@@ -56,16 +57,25 @@ def groupsOf(teamClass):
     return ("all", "unassigned") if teamClass is None else ("all", f"team{teamClass[-1]}", teamClass)
 
 
-def frameStatuses(references, aligned, detailed):
+def frameStatuses(references, aligned, detailed, policy="verified"):
     frames = {}
     for reference, row in zip(references, aligned, strict=True):
-        predicted = "missing" if row is None else row["prediction"]["status"]
+        predicted = "missing" if row is None else positionHomography(row, policy)["status"]
         annotated = "missing" if row is None else row["reference"]["status"]
         frames[reference["recordId"]] = {
             "matchId": reference["matchId"], "predicted": predicted, "reference": annotated,
             "commonGeometry": detailed is not None and reference["recordId"] in detailed
-            and predicted == annotated == "verified"}
+            and predicted in positionPolicies[policy] and annotated == "verified"}
     return frames
+
+
+def checkHomographyLineage(teamState, homographyState, homography):
+    # Team labels scored on a parent evaluation stay valid for its temporal fill:
+    # the fill keeps every parent row and estimate unchanged.
+    parent = homographyState.get("inputs", {}).get("parentHomography")
+    lineage = {homography["contractId"], *([parent["contractId"]] if parent else [])}
+    if teamState["inputs"]["homography"]["contractId"] not in lineage:
+        raise ValueError("The team evaluation uses a different homography evaluation.")
 
 
 def referencePositions(references, aligned, detailed, geometry, margin):
@@ -162,7 +172,7 @@ def matchSummary(matchId, frames, observations, references, court, naming):
 
 
 def buildHeatmaps(trackingDir, condition, homographyEvaluationDir, teamFeaturesDir, teamEvaluationDir, outputDir,
-                  configPath, *, referenceEvaluationDir=None):
+                  configPath, *, referenceEvaluationDir=None, homographyPolicy="verified"):
     startedAt = utcNow()
     inputDirs = [Path(path).resolve() for path in (trackingDir, homographyEvaluationDir, teamFeaturesDir,
                                                    teamEvaluationDir, referenceEvaluationDir) if path is not None]
@@ -173,18 +183,18 @@ def buildHeatmaps(trackingDir, condition, homographyEvaluationDir, teamFeaturesD
         raise ValueError("Heatmaps require a tracker condition with track IDs and athlete classes.")
     homographyRoot, homographyState, homography = sealedKind(
         homographyEvaluationDir, "homographyEvaluation", "Homography evaluation")
+    checkPolicy(homographyPolicy, homographyState)
     features, team, teamState, labels, naming = teamInputs(tracking, condition, teamFeaturesDir, teamEvaluationDir)
-    if teamState["inputs"]["homography"]["contractId"] != homography["contractId"]:
-        raise ValueError("The team evaluation uses a different homography evaluation.")
+    checkHomographyLineage(teamState, homographyState, homography)
     referenceIdentity, detailed = detailedReferences(referenceEvaluationDir, teamState)
 
     references = selected["references"]
     aligned = alignedHomographies(references, readJsonLines(homographyRoot / "evidence" / "frames.jsonl"))
     geometry = homographyState["courtGeometry"]
     margin = homographyState["configuration"]["courtMarginMeters"]
-    frames = frameStatuses(references, aligned, detailed)
+    frames = frameStatuses(references, aligned, detailed, homographyPolicy)
     observations, _, _ = measureTrajectories(selected, predictions, aligned, geometry, margin,
-                                             protocol["operationalConfidence"])
+                                             protocol["operationalConfidence"], homographyPolicy)
     for row in observations:
         row.update(labels.get((row["recordId"], row["segmentId"], row["trackId"]), {"teamClass": None, "role": None}),
                    commonGeometry=frames[row["recordId"]]["commonGeometry"])
@@ -216,7 +226,9 @@ def buildHeatmaps(trackingDir, condition, homographyEvaluationDir, teamFeaturesD
              "inputs": {"tracking": tracking, "homography": homography, "teamFeatures": features,
                         "teamEvaluation": team, **({"references": referenceIdentity} if referenceIdentity else {})},
              "configuration": config, "configurationEvidence": configEvidence,
-             "method": {"operationalConfidence": protocol["operationalConfidence"], "homographyStatus": "verified",
+             "method": {"operationalConfidence": protocol["operationalConfidence"],
+                        "homographyPolicy": homographyPolicy,
+                        "homographyStatuses": list(positionPolicies[homographyPolicy]),
                         "courtMarginMeters": margin, "bottomBorderTolerancePixels": bottomBorderTolerancePixels,
                         "positionUnit": "athleteFrameObservation", "cohorts": list(cohorts),
                         "markings": geometry["markings"]}}
