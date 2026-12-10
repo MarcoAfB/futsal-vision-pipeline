@@ -22,6 +22,8 @@ from futsal.geometry.homographyInterpolation import courtGrid
 athleteClasses = {"player", "outfieldPlayerTeamA", "outfieldPlayerTeamB", "goalkeeperTeamA",
                   "goalkeeperTeamB"}
 acceptedStatuses = ("verified", "minimal")
+positionPolicies = {"verified": ("verified",), "interpolatedChecked": ("verified", "interpolatedChecked"),
+                    "interpolated": ("verified", "interpolatedChecked", "interpolatedUnchecked")}
 
 
 def finiteOrNone(value):

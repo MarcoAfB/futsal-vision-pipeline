@@ -1,0 +1,14 @@
+# Temporal fill of court homographies between verified validation frames.
+# Fixed on 2026-12-10 before any fill result. The lengths of runs of
+# non-verified frames in seed 44 validation predictions were inspected when
+# choosing maxGapFrames; diagnosticMaxGapFrames is a sensitivity table only.
+schemaVersion: 1
+# Most consecutive non-verified frames bridged between two verified frames (0.5 s at 30 fps).
+maxGapFrames: 15
+diagnosticMaxGapFrames: [5, 10, 15, 30]
+# A detected landmark agrees within this fraction of the image diagonal (the
+# inlier threshold of homography.yaml).
+candidateToleranceDiagonal: 0.01
+# Fraction of the frame's detected landmarks that must agree for a checked fill.
+minCandidateAgreement: 0.5
+interpolationGridStepMeters: 1.0

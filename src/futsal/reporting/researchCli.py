@@ -34,6 +34,13 @@ def addResearchCommands(commands):
     homography.add_argument("--courtLength", type=float, help="Court length in metres for every match.")
     homography.add_argument("--courtWidth", type=float, help="Court width in metres for every match.")
 
+    fill = commands.add_parser("fillHomography",
+                               help="Fill homographies between verified validation frames of a sealed evaluation.")
+    for name in ("homographyEvaluationDir", "courtEvaluationDir", "outputDir"):
+        fill.add_argument(f"--{name}", type=Path, required=True)
+    fill.add_argument("--playerEvaluationDir", type=Path, help="Athlete evaluation used by the homography evaluation.")
+    fill.add_argument("--config", type=Path, default=Path("configs/evaluation/homographyFill.yaml"))
+
     distance = commands.add_parser("measureTrackDistance", help="Measure observed athlete track distances from sealed validation evidence.")
     for name in ("trackingDir", "homographyEvaluationDir", "outputDir"):
         distance.add_argument(f"--{name}", type=Path, required=True)
@@ -163,6 +170,14 @@ def handleResearchCommand(arguments):
                                     progress=lambda message: print(message, flush=True))
         path = renderReport(arguments.outputDir)
         print(f"Homography evaluation: {result['status']}; report: {path}")
+        return 0 if result["status"] == "completed" else 1
+    if arguments.command == "fillHomography":
+        from futsal.evaluation.homographyFillRun import fillHomography
+
+        result = fillHomography(arguments.homographyEvaluationDir, arguments.courtEvaluationDir, arguments.outputDir,
+                                arguments.config, playerEvaluationDir=arguments.playerEvaluationDir)
+        path = renderReport(arguments.outputDir)
+        print(f"Temporal homography fill: {result['status']}; report: {path}")
         return 0 if result["status"] == "completed" else 1
     if arguments.command == "measureTrackDistance":
         from futsal.evaluation.trackDistance import measureTrackDistance
