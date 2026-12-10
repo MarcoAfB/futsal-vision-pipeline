@@ -24,34 +24,25 @@ therefore differs from seed42 only by seed and code version.
 
 ## Run
 
-Run on the server when GPU 0 is free, inside tmux:
+The seed42 court run must already exist on the server. Run when GPU 0 is free:
 
 ```bash
-FUTSAL_DRY_RUN=1 bash scripts/runCourtSeeds.sh   # checks and commands only
 bash scripts/runCourtSeeds.sh
 ```
 
-Seeds run one after another. Each takes about 4.5 h on the RTX 2080 Ti.
+The script runs one campaign per seed, one after another. Each takes about 4.5 h on the RTX 2080 Ti.
+If the queue stops, the seeds already finished are complete.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FUTSAL_SEEDS` | `44 43 45 46` | Seeds, in order |
-| `FUTSAL_SEED_GROUP` | new `<UTCtimestamp>_<pid>` | Shared suffix of this group's runs |
-| `FUTSAL_DRY_RUN` | `0` | `1` runs the checks and prints the commands without training |
+| `FUTSAL_SEED_GROUP` | new `<UTCtimestamp>_<pid>` | Shared suffix of this group's campaigns |
 
-`FUTSAL_CODE` and `FUTSAL_WORK` select existing locations, as in [mixedSeeds.md](mixedSeeds.md).
+`FUTSAL_CODE`, `FUTSAL_WORK` and `FUTSAL_COURT_VIEW` select existing locations, as in
+[mixedSeeds.md](mixedSeeds.md). The checkout must stay clean and at the same commit for the whole queue.
 
-Before each seed, the script checks:
-- the checkout is clean and at the starting commit;
-- no other process uses the GPU.
-
-A lock prevents two queues of the same group.
-
-| Output | Location |
-| --- | --- |
-| Run | `FUTSAL_WORK/runs/courtMAugmentationSeed<seed>_<group>/yolo26mAugmentedAttempt01` |
-| Console log | `console.log` in the same campaign folder |
-| Sealed validation report | `FUTSAL_WORK/reports/courtMAugmentationSeed<seed>_<group>` |
+Campaigns are named `courtMAugmentationSeed<seed>_<group>`, like the seed42 run. Runs go under
+`futsalWork/runs/<campaign>/yolo26mAugmentedAttempt01` and reports under `futsalWork/reports/<campaign>`.
 
 ## Resume
 
