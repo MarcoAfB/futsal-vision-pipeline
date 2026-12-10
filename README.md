@@ -43,6 +43,8 @@ experiment targets one detector for ball, four athlete classes and twenty court
 landmarks. Audited smoke, real-data pilot and scientific curriculum profiles are
 implemented. The server pilot and scientific campaign require execution evidence.
 
+`fillHomography` [fills court homographies](docs/homographyFill.md) of
+non-verified frames between verified ones.
 `measureTrackDistance` estimates [observed athlete track distances](docs/trackDistance.md)
 from sealed tracking and homography evaluations on own validation clips.
 `buildHeatmaps` builds [team and trajectory court heatmaps](docs/heatmaps.md) and

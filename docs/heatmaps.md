@@ -24,7 +24,10 @@ carrying more than one team class is refused.
 
 Positions follow [track distance](trackDistance.md). Observations at or above
 the tracker operational confidence use the box bottom centre and the frame's
-`verified` predicted homography. Clipped feet, invalid projections and positions
+`verified` predicted homography. With `--homographyPolicy interpolatedChecked`
+and a [filled homography evaluation](homographyFill.md), checked fills of
+non-verified frames are used as well. That evaluation's parent must be the team
+evaluation's homography. Clipped feet, invalid projections and positions
 beyond the court margin are excluded with their reason. Positions inside the
 margin enter the edge zone and are counted separately.
 
@@ -42,9 +45,10 @@ identity. Trajectory heatmaps are therefore exploratory and have no reference.
 The reference projects the feet of annotated detailed athletes with each frame's
 reference homography under the same exclusions. Two cohorts are compared:
 
-- `commonGeometry`, the primary cohort, keeps frames where both the predicted and
-  reference homographies are `verified`. It isolates detection, team and
-  projection errors on the same frames.
+- `commonGeometry`, the primary cohort, keeps frames where the reference
+  homography is `verified` and the policy accepts the predicted one (only
+  `verified` by default). It isolates detection, team and projection errors on
+  the same frames.
 - `available` keeps everything each side can project. It also shows the loss from
   frames without a verified predicted homography.
 

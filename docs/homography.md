@@ -120,6 +120,9 @@ The output is a sealed evaluation (`kind: homographyEvaluation`) with
 code snapshot and optional `evidence/examples/`. `report.md` is rendered at once
 and can be regenerated with `reportRun --evaluationDir`.
 
+[homographyFill.md](homographyFill.md) fills non-verified frames between verified
+ones from a sealed evaluation, for use by positions and heatmaps.
+
 ## Limitations
 
 Lens distortion is not modelled. A single checkpoint and seed establish no
