@@ -122,6 +122,8 @@ and can be regenerated with `reportRun --evaluationDir`.
 
 [homographyFill.md](homographyFill.md) fills non-verified frames between verified
 ones from a sealed evaluation, for use by positions and heatmaps.
+[ptzCamera.md](ptzCamera.md) estimates fixed-centre PTZ camera homographies for
+non-verified frames with two or more landmarks.
 
 ## Limitations
 

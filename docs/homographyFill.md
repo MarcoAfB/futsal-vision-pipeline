@@ -80,6 +80,9 @@ evaluation, and the policy is recorded in the output's `method`. A frame's own
 verified prediction always takes precedence over a fill. Its own `minimal` or
 `rejected` estimate never supplies positions.
 
+A [PTZ camera evaluation](ptzCamera.md) of a filled evaluation keeps its fills;
+there, a frame's accepted PTZ estimate comes before its fill.
+
 Heatmaps accept a filled evaluation whose parent is the homography of the team
 evaluation, since every parent estimate is unchanged. Team labels still come
 from the parent's verified frames. Zones and team shape inherit the policy from

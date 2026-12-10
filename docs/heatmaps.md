@@ -26,8 +26,9 @@ Positions follow [track distance](trackDistance.md). Observations at or above
 the tracker operational confidence use the box bottom centre and the frame's
 `verified` predicted homography. With `--homographyPolicy interpolatedChecked`
 and a [filled homography evaluation](homographyFill.md), checked fills of
-non-verified frames are used as well. That evaluation's parent must be the team
-evaluation's homography. Clipped feet, invalid projections and positions
+non-verified frames are used as well. The PTZ policies of a
+[PTZ camera evaluation](ptzCamera.md) also use its PTZ estimates. The direct
+parent or root of that evaluation must be the team evaluation's homography. Clipped feet, invalid projections and positions
 beyond the court margin are excluded with their reason. Positions inside the
 margin enter the edge zone and are counted separately.
 

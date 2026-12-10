@@ -23,7 +23,9 @@ Athlete boxes use their bottom centre as a proxy for the point touching the
 floor. Only `verified` predicted homographies supply positions by default.
 `--homographyPolicy interpolatedChecked` or `interpolated` also uses the
 [temporal fills](homographyFill.md) of a filled homography evaluation, and the
-coverage tables count the fills used. Boxes ending
+PTZ policies use [PTZ camera estimates](ptzCamera.md); the coverage tables count
+the substitutes used. Independent PTZ estimates can add frame-to-frame jitter to
+the summed distance. Boxes ending
 within half a pixel of the bottom image edge are treated as clipped. Invalid
 projections and points outside the court plus the archived margin are excluded.
 Court dimensions come from the homography archive and their source is reported

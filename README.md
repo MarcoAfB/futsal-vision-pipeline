@@ -45,6 +45,8 @@ implemented. The server pilot and scientific campaign require execution evidence
 
 `fillHomography` [fills court homographies](docs/homographyFill.md) of
 non-verified frames between verified ones.
+`estimatePtzHomography` estimates [fixed-centre PTZ camera homographies](docs/ptzCamera.md)
+for non-verified frames with two or more landmarks.
 `measureTrackDistance` estimates [observed athlete track distances](docs/trackDistance.md)
 from sealed tracking and homography evaluations on own validation clips.
 `buildHeatmaps` builds [team and trajectory court heatmaps](docs/heatmaps.md) and
