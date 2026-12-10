@@ -7,7 +7,12 @@ import numpy as np
 from futsal.datasets.datasetFiles import stagedDirectory, writeJson
 from futsal.evaluation.evaluationData import readJsonLines, validateResearchOutput
 from futsal.evaluation.evaluationRun import sealEvaluation
-from futsal.evaluation.homographyMetrics import athleteClasses, positionHomography, positionPolicies
+from futsal.evaluation.homographyMetrics import (
+    athleteClasses,
+    positionHomography,
+    positionPolicies,
+    positionStatuses,
+)
 from futsal.evaluation.trackingRun import sealedTrackingEvidence
 from futsal.geometry.courtProjection import groundPoints, imageToCourt, insideCourt
 from futsal.reporting.researchReport import verifyEvaluation, writeCsv
@@ -40,8 +45,11 @@ def alignedHomographies(references, rows):
 def checkPolicy(policy, homographyState):
     if policy not in positionPolicies:
         raise ValueError(f"Unknown homography policy {policy!r}; expected one of {sorted(positionPolicies)}.")
-    if policy != "verified" and "parentHomography" not in homographyState.get("inputs", {}):
+    statuses = positionPolicies[policy]
+    if any(status.startswith("interpolated") for status in statuses) and "temporalFill" not in homographyState:
         raise ValueError("Interpolated homography policies require a temporally filled homography evaluation.")
+    if any(status.startswith("ptz") for status in statuses) and "ptzCamera" not in homographyState:
+        raise ValueError("PTZ homography policies require a PTZ camera homography evaluation.")
 
 
 def projectPositions(boxes, prediction, height, court, margin):
@@ -50,7 +58,7 @@ def projectPositions(boxes, prediction, height, court, margin):
     if prediction is None:
         return [("missingHomography", None)] * len(boxes)
     # Callers select the estimate with positionHomography; minimal and rejected ones never give positions.
-    if prediction["status"] not in positionPolicies["interpolated"]:
+    if prediction["status"] not in positionStatuses:
         return [(f"{prediction['status']}Homography", None)] * len(boxes)
 
     try:

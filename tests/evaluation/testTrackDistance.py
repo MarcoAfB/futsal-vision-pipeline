@@ -165,7 +165,7 @@ def testHomographyPoliciesUseOnlyTheTemporalFillsTheyAccept(distanceInputs, tmp_
     writeJsonLines(path, [{**row, "fill": homography(fills[row["frameIndex"]], [[2, 0, 0], [0, 2, 0], [0, 0, 1]])
                            if row["frameIndex"] in fills else None} for row in readJsonLines(path)])
     state = readJson(geometry / "evaluation.json")
-    sealEvaluation(geometry, {**state, "inputs": {"parentHomography": {"contractId": "parent"}}})
+    sealEvaluation(geometry, {**state, "temporalFill": {}})
 
     statuses = {}
     for policy in ("verified", "interpolatedChecked", "interpolated"):
@@ -180,3 +180,29 @@ def testHomographyPoliciesUseOnlyTheTemporalFillsTheyAccept(distanceInputs, tmp_
                         "interpolatedChecked": ("minimalHomography", "valid"), "interpolated": ("valid", "valid")}
     assert (counts["rejectedFrames"], counts["interpolatedCheckedFrames"]) == (1, 1)
     assert verifyEvaluation(tmp_path / "interpolated")[0]["method"]["homographyPolicy"] == "interpolated"
+
+
+def testPtzEstimatesComeBeforeFillsButNeverReplaceVerifiedFrames(distanceInputs, tmp_path):
+    tracking, geometry = distanceInputs
+    path, state = geometry / "evidence/frames.jsonl", readJson(geometry / "evaluation.json")
+    fills, ptz = {6: "interpolatedChecked", 7: "interpolatedChecked"}, {0: "ptzVerified", 6: "ptzMinimal", 7: "ptzVerified"}
+    writeJsonLines(path, [{**row, "fill": homography(fills[row["frameIndex"]], [[2, 0, 0], [0, 2, 0], [0, 0, 1]])
+                           if row["frameIndex"] in fills else None,
+                           "ptz": homography(ptz[row["frameIndex"]], [[4, 0, 0], [0, 4, 0], [0, 0, 1]])
+                           if row["frameIndex"] in ptz else None} for row in readJsonLines(path)])
+    sealEvaluation(geometry, {**state, "temporalFill": {}})
+    with pytest.raises(ValueError, match="PTZ camera"):
+        measureTrackDistance(tracking, "player_botsort", geometry, tmp_path / "refused", "ptzVerified")
+    sealEvaluation(geometry, {**state, "temporalFill": {}, "ptzCamera": {}})
+
+    positions = {}
+    for policy in ("ptzVerified", "ptz", "ptzVerifiedInterpolatedChecked"):
+        measureTrackDistance(tracking, "player_botsort", geometry, tmp_path / policy, policy)
+        rows = {row["frameIndex"]: row for row in csvRows(tmp_path / policy / "evidence/positions.csv")
+                if row["trackId"] == "1"}
+        positions[policy] = tuple(rows[frame]["courtXMeters"] or rows[frame]["positionStatus"] for frame in "067")
+    counts = readJson(tmp_path / "ptzVerifiedInterpolatedChecked/evidence/summary.json")["byMatch"]["match01"]["counts"]
+
+    assert positions == {"ptzVerified": ("2.0", "minimalHomography", "5.0"), "ptz": ("2.0", "4.75", "5.0"),
+                         "ptzVerifiedInterpolatedChecked": ("2.0", "9.5", "5.0")}
+    assert (counts["ptzVerifiedFrames"], counts["interpolatedCheckedFrames"]) == (1, 1)

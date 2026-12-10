@@ -17,10 +17,13 @@ def fillStatuses(method):
 
 
 def homographyText(method):
-    if not fillStatuses(method):
+    statuses = fillStatuses(method)
+    if not statuses:
         return "the frame's verified predicted homography"
-    return (f"the frame's verified predicted homography or, when it has none, its temporal fill with status "
-            f"{' or '.join(fillStatuses(method))} (policy `{method['homographyPolicy']}`)")
+    sources = [name for prefix, name in (("ptz", "PTZ camera estimate"), ("interpolated", "temporal fill"))
+               if any(status.startswith(prefix) for status in statuses)]
+    return (f"the frame's verified predicted homography or, when it has none, its {', else its '.join(sources)} "
+            f"with status {' or '.join(statuses)} (policy `{method['homographyPolicy']}`)")
 
 
 def coverageValues(row, fills=()):

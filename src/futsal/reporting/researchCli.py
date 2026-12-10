@@ -3,8 +3,9 @@ from pathlib import Path
 
 from futsal.datasets.datasetFiles import readJson, writeJson
 
-policyNames = ("verified", "interpolatedChecked", "interpolated")
-policyHelp = "Homographies used for positions; interpolated policies need a fillHomography archive."
+policyNames = ("verified", "interpolatedChecked", "interpolated", "ptzVerified", "ptz", "ptzVerifiedInterpolatedChecked")
+policyHelp = ("Homographies used for positions; interpolated policies need a fillHomography archive and PTZ policies "
+              "an estimatePtzHomography archive.")
 
 
 def addResearchCommands(commands):

@@ -70,10 +70,11 @@ def frameStatuses(references, aligned, detailed, policy="verified"):
 
 
 def checkHomographyLineage(teamState, homographyState, homography):
-    # Team labels scored on a parent evaluation stay valid for its temporal fill:
-    # the fill keeps every parent row and estimate unchanged.
-    parent = homographyState.get("inputs", {}).get("parentHomography")
-    lineage = {homography["contractId"], *([parent["contractId"]] if parent else [])}
+    # Team labels scored on a parent evaluation stay valid for its temporal fill and PTZ
+    # estimates: both keep every parent row and estimate unchanged.
+    inputs = homographyState.get("inputs", {})
+    lineage = {homography["contractId"], *(inputs[key]["contractId"] for key in ("parentHomography", "rootHomography")
+                                           if key in inputs)}
     if teamState["inputs"]["homography"]["contractId"] not in lineage:
         raise ValueError("The team evaluation uses a different homography evaluation.")
 

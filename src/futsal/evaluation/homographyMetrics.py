@@ -27,6 +27,7 @@ fillPolicies = {"verified": ("verified",), "interpolatedChecked": ("verified", "
 positionPolicies = {**fillPolicies, "ptzVerified": ("verified", "ptzVerified"),
                     "ptz": ("verified", "ptzVerified", "ptzMinimal"),
                     "ptzVerifiedInterpolatedChecked": ("verified", "ptzVerified", "interpolatedChecked")}
+positionStatuses = {status for statuses in positionPolicies.values() for status in statuses}
 
 
 def finiteOrNone(value):
@@ -51,10 +52,15 @@ def acceptedMatrix(estimate):
 
 
 def positionHomography(row, policy):
-    """Estimate used for positions: the frame's own prediction, or its temporal fill when the policy accepts it."""
-    prediction, fill = row["prediction"], row.get("fill")
-    if prediction["status"] != "verified" and fill and fill["status"] in positionPolicies[policy]:
-        return {"status": fill["status"], "courtToImage": fill["courtToImage"]}
+    """Estimate used for positions: the frame's own verified prediction, else its PTZ estimate, else its temporal
+    fill, each only when the policy accepts its status; otherwise the frame's own prediction."""
+    prediction = row["prediction"]
+    if prediction["status"] == "verified":
+        return prediction
+    for key in ("ptz", "fill"):
+        estimate = row.get(key)
+        if estimate and estimate["status"] in positionPolicies[policy]:
+            return {"status": estimate["status"], "courtToImage": estimate["courtToImage"]}
     return prediction
 
 

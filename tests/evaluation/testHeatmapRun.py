@@ -222,14 +222,18 @@ def testHeatmapCliDrawsFiguresAndReplaysReport(heatmapInputs, tmp_path, monkeypa
     assert verifyEvaluation(replay)[1] == verifyEvaluation(output)[1]
 
 
-def filledHomography(root, parent, parentContractId):
+def derivedHomography(root, parent, key, status, state):
     (root / "evidence").mkdir(parents=True)
     writeJsonLines(root / "evidence/frames.jsonl", [
-        {**row, "fill": {"status": "interpolatedChecked", "courtToImage": identity} if row["frameIndex"] == 3 else None}
+        {**row, key: {"status": status, "courtToImage": identity} if row["frameIndex"] == 3 else None}
         for row in readJsonLines(parent / "evidence/frames.jsonl")])
-    sealEvaluation(root, {**readJson(parent / "evaluation.json"),
-                          "inputs": {"parentHomography": {"contractId": parentContractId}}})
+    sealEvaluation(root, {**readJson(parent / "evaluation.json"), **state})
     return root
+
+
+def filledHomography(root, parent, parentContractId):
+    return derivedHomography(root, parent, "fill", "interpolatedChecked", {
+        "temporalFill": {}, "inputs": {"parentHomography": {"contractId": parentContractId}}})
 
 
 def testHeatmapsUseCheckedFillsOfTheTeamHomographyOnly(heatmapInputs, tmp_path):
@@ -247,3 +251,17 @@ def testHeatmapsUseCheckedFillsOfTheTeamHomographyOnly(heatmapInputs, tmp_path):
     with pytest.raises(ValueError, match="different homography evaluation"):
         buildHeatmaps(roots["tracking"], "player_botsort", unrelated, roots["features"], roots["teams"],
                       tmp_path / "refused", config, homographyPolicy="interpolatedChecked")
+
+
+def testHeatmapsAcceptPtzEstimatesWhoseRootIsTheTeamHomography(heatmapInputs, tmp_path):
+    roots = heatmapInputs
+    ptz = derivedHomography(tmp_path / "ptz", roots["homography"], "ptz", "ptzVerified", {
+        "ptzCamera": {}, "inputs": {"parentHomography": {"contractId": "filledContract"},
+                                    "rootHomography": {"contractId": contractId(roots["homography"])}}})
+    state = buildHeatmaps(roots["tracking"], "player_botsort", ptz, roots["features"], roots["teams"],
+                          tmp_path / "output", config, referenceEvaluationDir=roots["detailed"],
+                          homographyPolicy="ptzVerified")
+    positions = csvRows(tmp_path / "output/evidence/positions.csv")
+
+    assert state["method"]["homographyStatuses"] == ["verified", "ptzVerified"]
+    assert [row["positionStatus"] for row in positions if row["frameIndex"] == "3"] == ["valid"]
