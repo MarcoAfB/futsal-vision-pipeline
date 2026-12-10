@@ -9,7 +9,7 @@ from futsal.evaluation.ptzRun import estimatePtzHomography
 from futsal.geometry.courtModel import landmarkNames, loadCourtGeometry, matchCourt
 from futsal.geometry.courtProjection import projectPoints
 from futsal.inventory.catalog import hashFile
-from futsal.reporting.researchReport import verifyEvaluation
+from futsal.reporting.researchReport import renderReport, verifyEvaluation
 from futsal.training.trainingRun import fileEvidence
 
 configPath, courtPath = "configs/evaluation/homography.yaml", "configs/courtGeometry.yaml"
@@ -162,3 +162,20 @@ def testPtzRefusesASecondPassAndAForeignCourtEvaluation(archives, tmp_path):
     with pytest.raises(ValueError, match="not the input"):
         estimatePtzHomography(archives["filled"], other, tmp_path / "foreign", ptzPath,
                               playerEvaluationDir=archives["player"], progress=lambda message: None)
+
+
+def testReportAddsPtzTablesAndNamesTheFillParent(archives, tmp_path):
+    output = tmp_path / "ptz"
+    ptz(archives, "filled", output)
+    report = renderReport(output).read_text(encoding="utf-8")
+    fill, camera = report.index("## Temporal fill"), report.index("## PTZ camera")
+
+    assert f"contract `{contractId(archives['parent'])}`. Configuration" in report[fill:camera]
+    assert "Primary position policy: **ptzVerifiedInterpolatedChecked**" in report[camera:]
+    assert "| match01 | video01 | 12 | 12 | (20.00, 34.00, -9.00) |" in report
+    assert "| match01 | video02 | 0 | 0 | N/A |" in report and "tooFewAnchors |" in report
+    assert "| all | 3 / 0.00 / 0 | 1 / 0.00 / 0 | 1 / N/A / 0 |" in report
+    policies = report[report.index("## PTZ position policies"):]
+    assert policies.index("| all | verified |") < policies.index("| all | ptzVerified |") < \
+        policies.index("| all | ptzVerifiedInterpolatedChecked |")
+    assert "| insufficientPoints | fewer than two landmarks | 1 |" in report

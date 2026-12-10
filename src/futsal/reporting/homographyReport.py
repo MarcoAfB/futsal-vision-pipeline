@@ -3,6 +3,7 @@ from pathlib import Path
 
 from futsal.datasets.datasetFiles import readJson, writeJson
 from futsal.evaluation.evaluationData import validateResearchOutput
+from futsal.evaluation.homographyMetrics import positionPolicies
 from futsal.reporting.report import renderTable
 from futsal.reporting.researchReport import archiveRenderer, verifyEvaluation
 from futsal.training.trainingRun import utcNow
@@ -18,6 +19,10 @@ reasonText = {
     "orientationReversed": "mirrored court orientation",
     "farNearInverted": "far and near touchlines inverted",
 }
+ptzReasonText = {**reasonText, "insufficientPoints": "fewer than two landmarks",
+                 "noConsistentPair": "no landmark pair gives a pose inside the focal range and orientation gates",
+                 "tooFewAnchors": "fewer verified anchor frames than minAnchorFrames",
+                 "inconsistentCentre": "too few anchors agree with the shared camera centre"}
 
 
 def percent(value):
@@ -128,17 +133,48 @@ def athleteTable(summary, config):
         *[f"Verified only <= {value} m %" for value in config["errorThresholdsMeters"]]], rows)
 
 
-def fillGroups(summary):
-    return [("all", summary["temporalFill"]["overall"]), *summary["temporalFill"]["byMatch"].items()]
+def sectionGroups(section):
+    return [("all", section["overall"]), *section["byMatch"].items()]
+
+
+def vector(values, digits=2):
+    return "N/A" if values is None else "(" + ", ".join(f"{value:.{digits}f}" for value in values) + ")"
+
+
+def policyTables(section, config, titles):
+    thresholds = [str(value) for value in config["errorThresholdsMeters"]]
+    policyRows, athleteRows = [], []
+    for name, group in sectionGroups(section):
+        # Sealed JSON sorts keys; tables keep the policy order from strictest to most permissive.
+        for policy in (policy for policy in positionPolicies if policy in group["policies"]):
+            item, athletes = group["policies"][policy], group["athletes"][policy]
+            policyRows.append([name, policy, item["accepted"], percent(item["coverage"]),
+                               *[percent(item["successRates"][value]) for value in thresholds],
+                               item["falseValid"], percent(item["falseValidRate"])])
+            athleteRows.append([name, policy, group["athletes"]["truthAvailable"], athletes["positions"],
+                                number(athletes["endToEndMeters"]["median"]), number(athletes["endToEndMeters"]["p90"]),
+                                *[percent(athletes["successRates"][value]) for value in thresholds]])
+    lines = renderTable(titles[0], [
+        "Group", "Policy", "Accepted frames", "Accepted %", *[f"p90 <= {value} m %" for value in thresholds],
+        "False valid", "False valid %"], policyRows)
+    return lines, renderTable(titles[1], [
+        "Group", "Policy", "Annotated athletes", "Positions", "Median (m)", "p90 (m)",
+        *[f"<= {value} m %" for value in thresholds]], athleteRows)
+
+
+def statusQuality(group, statuses):
+    return [f"{group[status]['frames']} / {number(group[status]['p90Meters']['median'])} / {group[status]['falseValid']}"
+            for status in statuses]
 
 
 def fillTables(summary, state):
     config, fill = state["configuration"], state["temporalFill"]
     thresholds = [str(value) for value in config["errorThresholdsMeters"]]
     statuses = ("interpolatedChecked", "interpolatedUnchecked", "fillRejected")
+    # A PTZ archive copies its filled parent's fill section with the evaluation that fill started from.
+    parent = fill.get("parentHomography") or state["inputs"]["parentHomography"]
     lines = ["## Temporal fill", "",
-             f"Parent homography evaluation: `{state['inputs']['parentHomography']['directory']}`; contract "
-             f"`{state['inputs']['parentHomography']['contractId']}`. Configuration: "
+             f"Parent homography evaluation: `{parent['directory']}`; contract `{parent['contractId']}`. Configuration: "
              + ", ".join(f"{key}={value}" for key, value in sorted(fill["configuration"].items()))
              + f". Primary position policy: **{fill['primaryPolicy']}**.", "",
              "A non-verified frame between two verified predicted frames of the same source, with at most "
@@ -147,29 +183,13 @@ def fillTables(summary, state):
              "landmarks agree, unchecked when it has none, and rejected when they disagree or the fit fails the "
              "orientation gates. Clip edges are never extrapolated. Rates below use verified reference frames and "
              "divide by all of them.", ""]
-    policyRows, athleteRows, statusRows = [], [], []
-    for name, group in fillGroups(summary):
-        # Sealed JSON sorts keys; tables keep the policy order from strictest to most permissive.
-        for policy in ("verified", "interpolatedChecked", "interpolated"):
-            item = group["policies"][policy]
-            policyRows.append([name, policy, item["accepted"], percent(item["coverage"]),
-                               *[percent(item["successRates"][value]) for value in thresholds],
-                               item["falseValid"], percent(item["falseValidRate"])])
-            athletes = group["athletes"][policy]
-            athleteRows.append([name, policy, group["athletes"]["truthAvailable"], athletes["positions"],
-                                number(athletes["endToEndMeters"]["median"]), number(athletes["endToEndMeters"]["p90"]),
-                                *[percent(athletes["successRates"][value]) for value in thresholds]])
-        statusRows.append([name, *[f"{group['fillByStatus'][status]['frames']} / "
-                                   f"{number(group['fillByStatus'][status]['p90Meters']['median'])} / "
-                                   f"{group['fillByStatus'][status]['falseValid']}" for status in statuses]])
-    lines += renderTable("Position policies, verified reference frames", [
-        "Group", "Policy", "Accepted frames", "Accepted %", *[f"p90 <= {value} m %" for value in thresholds],
-        "False valid", "False valid %"], policyRows)
+    policies, athletes = policyTables(summary["temporalFill"], config, (
+        "Position policies, verified reference frames", "Athlete end-to-end error by position policy"))
+    lines += policies
     lines += renderTable("Fill quality by status, verified reference frames", [
-        "Group", *[f"{status}: frames / median p90 (m) / false valid" for status in statuses]], statusRows)
-    lines += renderTable("Athlete end-to-end error by position policy", [
-        "Group", "Policy", "Annotated athletes", "Positions", "Median (m)", "p90 (m)",
-        *[f"<= {value} m %" for value in thresholds]], athleteRows)
+        "Group", *[f"{status}: frames / median p90 (m) / false valid" for status in statuses]],
+        [[name, *statusQuality(group["fillByStatus"], statuses)] for name, group in sectionGroups(summary["temporalFill"])])
+    lines += athletes
     overall = summary["temporalFill"]["overall"]
     lines += renderTable("Maximum gap sensitivity, verified plus checked fills (diagnostic only)", [
         "Max gap frames", "Accepted %", *[f"p90 <= {value} m %" for value in thresholds], "False valid %"],
@@ -181,6 +201,62 @@ def fillTables(summary, state):
     return [*lines, "Fill limitations: the maximum gap was chosen after inspecting validation gap lengths; an "
             "unchecked fill has no evidence of its own; a camera cut inside a gap is caught only by the landmark "
             "check and the gap limit; the parent's own minimal and rejected estimates are never used.", ""]
+
+
+def cameraLines(state, section):
+    ptz, inputs = state["ptzCamera"], state["inputs"]
+    lines = ["## PTZ camera", "",
+             f"Parent homography evaluation: `{inputs['parentHomography']['directory']}`; contract "
+             f"`{inputs['parentHomography']['contractId']}`. Root homography evaluation: "
+             f"`{inputs['rootHomography']['directory']}`; contract `{inputs['rootHomography']['contractId']}`. "
+             "Configuration: " + ", ".join(f"{key}={value}" for key, value in sorted(ptz["configuration"].items()))
+             + f". Primary position policy: **{ptz['primaryPolicy']}**.", "",
+             "Each validation sequence (match and source) is treated as one camera that only pans, tilts and zooms "
+             "about a fixed centre, with square pixels, the principal point at the image centre and no lens "
+             "distortion. The centre is the median of the centres decomposed from the sequence's own verified "
+             "predictions; the focal range spans their focal lengths widened by focalMarginFactor. An anchor "
+             "agrees when its refit with the shared centre is ptzVerified and keeps at least as many inliers as its "
+             "own homography. In an available sequence, every non-verified frame with two or more landmarks "
+             "receives a rotation and focal length from the best landmark pair, refined on its inliers. ptzVerified "
+             "has at least three inliers and passes every gate; ptzMinimal has exactly two, an exact fit with no "
+             "evidence of its own. A frame's own verified homography is never replaced. Rates below use verified "
+             "reference frames and divide by all of them.", ""]
+    return lines + renderTable("Sequence cameras", [
+        "Match", "Source", "Anchors", "Decomposed", "Centre x/y/z (m)", "Centre MAD x/y/z (m)", "Focal range (px)",
+        "Anchor agreement %", "Available", "Reasons"],
+        [[item["matchId"], item["sourceId"], item["anchors"], item["decomposed"], vector(item["centre"]),
+          vector(item["centreMad"]), vector(item["focalRange"], 0), percent(item["anchorAgreement"]),
+          "yes" if item["available"] else "no", ", ".join(item["reasons"]) or "-"] for item in section["sequences"]])
+
+
+def ptzTables(summary, state):
+    config, section = state["configuration"], summary["ptzCamera"]
+    statuses = ("ptzVerified", "ptzMinimal", "ptzRejected")
+    policies, athletes = policyTables(section, config, (
+        "PTZ position policies, verified reference frames", "PTZ athlete end-to-end error by position policy"))
+    lines = [*cameraLines(state, section), *policies]
+    lines += renderTable("PTZ quality by status, verified reference frames", [
+        "Group", *[f"{status}: frames / median p90 (m) / false valid" for status in statuses]],
+        [[name, *statusQuality(group["ptzByStatus"], statuses)] for name, group in sectionGroups(section)])
+    lines += athletes
+    lines += renderTable("Anchor refit with the shared centre, verified reference frames (diagnostic only)", [
+        "Group", "Anchors", "Agree", "Own median p90 (m)", "Refit median p90 (m)", "Refit p90 of p90 (m)",
+        "Refit false valid"],
+        [[name, group["anchorRefit"]["anchors"], group["anchorRefit"]["agree"],
+          number(group["anchorRefit"]["ownP90Meters"]["median"]), number(group["anchorRefit"]["refitP90Meters"]["median"]),
+          number(group["anchorRefit"]["refitP90Meters"]["p90"]), group["anchorRefit"]["refitFalseValid"]]
+         for name, group in sectionGroups(section)])
+    lines += renderTable("Frames with both ptzVerified and a checked fill, verified reference frames", [
+        "Group", "Frames", "PTZ median p90 (m)", "Fill median p90 (m)"],
+        [[name, group["ptzAndCheckedFill"]["frames"], number(group["ptzAndCheckedFill"]["ptzP90Meters"]["median"]),
+          number(group["ptzAndCheckedFill"]["fillP90Meters"]["median"])] for name, group in sectionGroups(section)])
+    lines += renderTable("PTZ rejection reasons", ["Reason", "Meaning", "Frames"],
+                         [[reason, ptzReasonText.get(reason, reason), count]
+                          for reason, count in sorted(section["overall"]["ptzReasons"].items())])
+    return [*lines, "PTZ limitations: the camera model ignores lens distortion and assumes a fixed centre, square "
+            "pixels and a centred principal point; a sequence without enough verified anchors gets no estimate; a "
+            "ptzMinimal frame has no evidence of its own; the centre spread, anchor agreement and status counts "
+            "were inspected on validation predictions while the method was developed.", ""]
 
 
 def inputLines(state):
@@ -245,6 +321,8 @@ def homographyMarkdown(root, state):
         lines += athleteTable(summary, config)
     if "temporalFill" in summary:
         lines += fillTables(summary, state)
+    if "ptzCamera" in summary:
+        lines += ptzTables(summary, state)
     if state.get("examples"):
         lines += ["## Examples", "", "Magenta: reference court and annotated landmarks. Green/red: "
                   "accepted/rejected predicted court; circles are inlier/outlier landmark candidates. Inset: "

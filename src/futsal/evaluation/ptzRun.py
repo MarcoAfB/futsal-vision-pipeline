@@ -166,8 +166,10 @@ def ptzGroup(rows, athleteRows, policies, config):
         "ptzByStatus": {status: {"frames": sum(item["status"] == status for item in estimates),
                                  "p90Meters": distribution(fillP90(item) for item in estimates
                                                            if item["status"] == status),
+                                 # An estimate without a matrix (too few landmarks, no pair) cannot be valid.
                                  "falseValid": sum(falseValid(fillP90(item), config) for item in estimates
-                                                   if item["status"] == status)} for status in ptzStatuses},
+                                                   if item["status"] == status and item["courtToImage"] is not None)}
+                         for status in ptzStatuses},
         "policies": {name: policyRates([effectiveFrame(row, statuses) for row in cohort], statuses, config)
                      for name, statuses in policies.items()},
         "athletes": {"truthAvailable": len(athletes),
