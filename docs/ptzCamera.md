@@ -95,6 +95,10 @@ refits, and frames that have both a `ptzVerified` estimate and a checked fill.
 | `ptzVerified` | verified frames, or `ptzVerified` estimates |
 | `ptz` | also `ptzMinimal` estimates |
 | `ptzVerifiedInterpolatedChecked` | verified frames, `ptzVerified` estimates, then checked fills; the primary policy of a filled parent |
+| `interpolatedCheckedPtzVerified` | verified frames, checked fills, then `ptzVerified` estimates |
+
+The order of a policy's statuses is its precedence: the first status that one of
+the frame's estimates has supplies the position.
 
 The fill policies of a filled parent are reported again and must equal the
 parent's.
@@ -103,10 +107,37 @@ parent's.
 
 `measureTrackDistance` and `buildHeatmaps` accept the PTZ policies through
 `--homographyPolicy`; they require a PTZ evaluation, and policies with fills also
-require a filled parent. A frame's own verified prediction always comes first,
-then its accepted PTZ estimate, then its accepted fill. This precedence was fixed
-before any PTZ result. Heatmaps accept a PTZ evaluation whose direct parent or
-root is the homography of the team evaluation.
+require a filled parent. A frame's own verified prediction always comes first; the
+policy decides whether its PTZ estimate or its fill comes next. Its own `minimal`
+or `rejected` estimate never supplies positions. Heatmaps accept a PTZ evaluation
+whose direct parent or root is the homography of the team evaluation.
+
+## Precedence selection on validation
+
+PTZ before fill (`ptzVerifiedInterpolatedChecked`) was fixed before any PTZ
+result. The first validation run showed that, on frames with both estimates, the
+checked fill was more often within 1 m. The fill-first policy
+(`interpolatedCheckedPtzVerified`) is therefore compared with it on validation by
+a rule fixed before the fill-first policy was evaluated:
+
+- the false-valid rate is the share of accepted verified-reference frames with a
+  grid p90 above 1 m; only a policy with a rate of at most 2.5% qualifies;
+- among qualifying policies, the one with the highest share of verified-reference
+  frames with a grid p90 of at most 1 m is selected;
+- a tie goes to the lower false-valid rate, then to PTZ before fill;
+- if neither qualifies, the primary policy stays `interpolatedChecked`, without
+  PTZ;
+- the decision uses all validation matches pooled, on the configuration 4 seed 44
+  evaluation. Per-match rates, athlete errors, heatmaps and track distances are
+  reported but do not decide;
+- the selected policy is then frozen and reapplied to later court checkpoints
+  without a new selection.
+
+The rule is not blind. It was set after the overlap diagnostic was seen, which
+already implied its outcome, and the 2.5% limit sits just above the false-valid
+rate of the verified-only policy. Rates
+of the selected policy on validation are therefore optimistic; confirmation
+belongs to the reserved test set.
 
 ## Limitations
 
