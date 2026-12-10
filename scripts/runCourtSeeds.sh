@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Train the augmented YOLO26m court model with further seeds; see docs/courtSeeds.md.
 # Each seed repeats the seed42 courtMAugmentation run with only the seed changed: same view, weights,
-# synthetic subset and profile, batch 4 with fixed recovery. FUTSAL_SEEDS (default 44 43 45 46),
-# FUTSAL_MIN_FREE_GB (default 5) and FUTSAL_DRY_RUN=1 (checks and commands only) control the queue;
+# synthetic subset and profile, batch 4 with fixed recovery. FUTSAL_SEEDS (default 44 43 45 46) and
+# FUTSAL_DRY_RUN=1 (checks and commands only) control the queue;
 # set FUTSAL_SEED_GROUP to the printed group to resume.
 (
 set -euo pipefail
@@ -22,13 +22,7 @@ checkCheckout() {
     exit 2
   }
 }
-checkResources() {
-  local free
-  free="$(df --output=avail -BG "$FUTSAL_WORK" | tail -1 | tr -dc '0-9')"
-  (( free >= ${FUTSAL_MIN_FREE_GB:-5} )) || {
-    echo "Only ${free} GB free under $FUTSAL_WORK; free disk first (evaluationWork of completed runs is disposable)." >&2
-    exit 2
-  }
+checkGpu() {
   [[ -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)" ]] || {
     echo 'Another process is using the GPU; wait until it is free.' >&2
     exit 2
@@ -73,7 +67,7 @@ for seed in $seeds; do
   esac
   printf '  Command: %s\n' "${command[*]}"
   [[ "${FUTSAL_DRY_RUN:-0}" == 1 ]] && continue
-  checkResources
+  checkGpu
   mkdir -p "$(dirname "$runDir")"
   "${command[@]}" 2>&1 | tee -a "$(dirname "$runDir")/console.log"
   "$pythonBin" scripts/courtSeeds.py checkRun --workDir "$FUTSAL_WORK" --runDir "$runDir" --seed "$seed"

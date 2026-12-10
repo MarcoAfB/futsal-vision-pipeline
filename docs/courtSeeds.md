@@ -37,14 +37,12 @@ Seeds run one after another. Each takes about 4.5 h on the RTX 2080 Ti.
 | --- | --- | --- |
 | `FUTSAL_SEEDS` | `44 43 45 46` | Seeds, in order |
 | `FUTSAL_SEED_GROUP` | new `<UTCtimestamp>_<pid>` | Shared suffix of this group's runs |
-| `FUTSAL_MIN_FREE_GB` | `5` | Free space required under `FUTSAL_WORK` before each seed |
 | `FUTSAL_DRY_RUN` | `0` | `1` runs the checks and prints the commands without training |
 
 `FUTSAL_CODE` and `FUTSAL_WORK` select existing locations, as in [mixedSeeds.md](mixedSeeds.md).
 
 Before each seed, the script checks:
 - the checkout is clean and at the starting commit;
-- the disk has enough free space;
 - no other process uses the GPU.
 
 A lock prevents two queues of the same group.
