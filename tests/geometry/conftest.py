@@ -30,3 +30,8 @@ def broadcastView():
     return {"matrix": matrix, "landmarks": landmarks, "names": [names[index] for index in visible],
             "court": np.array([landmarks[names[index]] for index in visible]), "image": image[visible],
             "dimensions": [1920, 1080], "geometry": geometry}
+
+
+@pytest.fixture
+def camera():
+    return cameraHomography
