@@ -1,0 +1,60 @@
+schemaVersion: 1
+# Video analysis of a short single-camera futsal clip with configuration 4: independent ball,
+# generic player and court landmark YOLO26m models, the working seed 44 checkpoints fixed on
+# 2026-12-10 and 2026-12-11. To analyse with other checkpoints, copy this file, replace the
+# hashes and pass the copy with --config.
+models:
+  ball:
+    modelSize: m
+    checkpointSha256: e98233e004cf729d67465d0a33a5f9a57bb24cbaa01c45d95c40cdbc86555cd7
+    sourceRun: ballMixedMSeed44_20261203T001632_32259/yolo26mRealAttempt02
+  player:
+    modelSize: m
+    checkpointSha256: 90874f669d9a8c40c3034f6d33259c59906549e3e1cc263703d97aa478a8320f
+    sourceRun: playerMixedMSeed44_20261203T001632_32259/yolo26mRealAttempt02
+  court:
+    modelSize: m
+    checkpointSha256: 19394e24c7511fc55a4409d707b535dcf330f1c1377961d5efd665fd40e1b43f
+    sourceRun: courtMAugmentationSeed44_20261210T124013_37475/yolo26mAugmentedAttempt01
+# Ball and court inference repeat the geometry of the sealed validation evaluations (minimal
+# letterbox). Detections below confidenceFloor are not stored; every rule reads 0.25 or above.
+detection:
+  imgsz: 960
+  rect: true
+  confidenceFloor: 0.10
+  maxDetections: 300
+  seed: 42
+# Players are tracked with this native tracker of trackingConfig; the ball stays detector-only
+# because the native trackers drop about 43% of the ball detections on validation.
+playerTracker: botsort
+positionPolicy: interpolatedCheckedPtzVerified
+# Frame counts of the frozen configurations refer to the 30 fps validation videos; they are
+# converted through seconds to the frame rate of the analysed video.
+referenceFramesPerSecond: 30
+configs:
+  tracking: configs/evaluation/tracking.yaml
+  research: configs/evaluation/researchValidation.yaml
+  homography: configs/evaluation/homography.yaml
+  homographyFill: configs/evaluation/homographyFill.yaml
+  ptzCamera: configs/evaluation/ptzCamera.yaml
+  teamFeatures: configs/evaluation/teamFeatures.yaml
+  teamAssignment: configs/evaluation/teamAssignment.yaml
+  possession: configs/evaluation/possession.yaml
+  heatmaps: configs/evaluation/heatmaps.yaml
+  teamShape: configs/evaluation/teamShape.yaml
+  courtGeometry: configs/courtGeometry.yaml
+# Registered own videos that contain reserved test matches (match02, match09, match14). Such a
+# video is refused unless the requested frames lie inside one reviewed interval of a training or
+# validation match.
+reservedVideos:
+- sourceId: video02
+  sha256: 2fdeaedc45eaf8e5ab6becf3093649a392112c617153dbd95b6092262ef5714f
+  permittedIntervals: []
+- sourceId: video09To16
+  sha256: e93b3c3dcc881b8515e297d2df8078402c2617008c401f26b91a117863cb3368
+  permittedIntervals:
+  - {matchId: match10, startFrame: 180, endFrame: 359}
+  - {matchId: match11, startFrame: 360, endFrame: 529}
+  - {matchId: match07, startFrame: 530, endFrame: 709}
+  - {matchId: match12, startFrame: 710, endFrame: 889}
+  - {matchId: match13, startFrame: 890, endFrame: 1069}
