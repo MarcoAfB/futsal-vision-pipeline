@@ -77,13 +77,22 @@ def main(argv: list[str] | None = None) -> int:
     trainParser.add_argument("--evaluationConfig", type=Path, default=Path("configs/evaluation/researchValidation.yaml"))
     from futsal.datasets.sharedCli import addSharedCommands
     from futsal.reporting.researchCli import addResearchCommands
+    from futsal.video.videoCli import addVideoCommands, videoCommands
 
     addResearchCommands(commands)
     addSharedCommands(commands)
+    addVideoCommands(commands)
     arguments = parser.parse_args(argv)
     if arguments.command is None:
         parser.print_help()
         return 0
+    if arguments.command in videoCommands:
+        from futsal.video.videoCli import handleVideoCommand
+
+        try:
+            return handleVideoCommand(arguments)
+        except (OSError, ValueError, ImportError) as error:
+            parser.exit(2, f"Video analysis could not complete: {error}\n")
     if arguments.command in {"registerMedia", "prepareView", "mediaInventory", "rebindMedia"}:
         import json
 
