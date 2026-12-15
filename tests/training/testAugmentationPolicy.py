@@ -48,10 +48,44 @@ def testPolicyAndPointSelectionAreRestrictedToCourtPoints(tmp_path):
     def objectStage(config):
         config["stages"] = [{"taskId": "detailedObjects", "epochs": 100}]
 
-    with pytest.raises(ValueError, match="only for independent courtPoints"):
+    with pytest.raises(ValueError, match="courtSideSwapLight supports only independent training of courtPoints"):
         loadModified(tmp_path, objectStage)
     with pytest.raises(ValueError, match="Point-based checkpoint selection is supported only"):
         loadModified(tmp_path, objectStage, Path("configs/training/courtPointsMPointSelection.yaml"))
+
+
+@pytest.mark.parametrize("stem,taskId", [("ballPlayer", "ballPlayer"), ("ball", "ballOnly"), ("player", "playerOnly")])
+def testAugmentedMixedProfilesDeclareObjectLight(stem, taskId):
+    mixedRecipe = yaml.safe_load(Path(f"configs/{stem}Mixed.yaml").read_text(encoding="utf-8"))
+    augmented = loadTrainingConfig(f"configs/training/{stem}MixedAugmented.yaml", mixedRecipe)
+    plain = loadTrainingConfig(f"configs/training/{stem}Mixed.yaml", mixedRecipe)
+    assert augmented["augmentation"] == {"policy": "objectLight", "exemptOrigins": []}
+    assert augmented["stages"] == plain["stages"] == [{"taskId": taskId, "epochs": 100}]
+    changed = {key for key in plain["parameters"] if augmented["parameters"][key] != plain["parameters"][key]}
+    assert changed == {"hsv_h", "hsv_s", "hsv_v", "translate", "scale", "fliplr"}
+    assert {key: value for key, value in augmented.items() if key not in {"augmentation", "parameters"}} == \
+        {key: value for key, value in plain.items() if key != "parameters"}
+
+
+def testObjectPolicyRejectsCourtTrainingAndUndeclaredKeys(tmp_path):
+    objectProfile = Path("configs/training/ballMixedAugmented.yaml")
+    ballRecipe = yaml.safe_load(Path("configs/ballMixed.yaml").read_text(encoding="utf-8"))
+
+    def loadObject(change):
+        config = yaml.safe_load(objectProfile.read_text(encoding="utf-8"))
+        change(config)
+        path = tmp_path / "objectProfile.yaml"
+        path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        return loadTrainingConfig(path, ballRecipe)
+
+    with pytest.raises(ValueError, match="mosaic is not enabled by policy objectLight"):
+        loadObject(lambda c: c["parameters"].update(mosaic=1.0))
+    with pytest.raises(ValueError, match="degrees is not enabled by policy objectLight"):
+        loadObject(lambda c: c["parameters"].update(degrees=3.0))
+    with pytest.raises(ValueError, match="courtSideSwapLight supports only independent training of courtPoints"):
+        loadObject(lambda c: c["augmentation"].update(policy="courtSideSwapLight"))
+    with pytest.raises(ValueError, match="objectLight supports only independent training of ballOnly"):
+        loadModified(tmp_path, lambda c: c["augmentation"].update(policy="objectLight"))
 
 
 def testMirrorMapMatchesTheGeometricMirrorOfTheCourt():

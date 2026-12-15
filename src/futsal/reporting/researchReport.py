@@ -208,8 +208,10 @@ def stageMarkdown(root, state, stage):
             augmentation = execution.get("augmentation")
             if augmentation and augmentation["policy"]:
                 values = ", ".join(f"{key} {value}" for key, value in augmentation["values"].items())
-                lines += [f"Training augmentation: policy {augmentation['policy']} ({values}); horizontal flips swap "
-                          f"mirrored landmark classes; {augmentation['exemptRecords']} of {augmentation['trainingRecords']} "
+                flip = ("keep classes" if augmentation.get("horizontalFlip") == "classPreserving"
+                        else "swap mirrored landmark classes")
+                lines += [f"Training augmentation: policy {augmentation['policy']} ({values}); horizontal flips {flip}; "
+                          f"{augmentation['exemptRecords']} of {augmentation['trainingRecords']} "
                           f"training records ({', '.join(augmentation['exemptOrigins']) or 'none'}) are not augmented.", ""]
             elif augmentation:
                 lines += ["Training augmentation: none.", ""]

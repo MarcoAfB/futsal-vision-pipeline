@@ -37,12 +37,16 @@ def requireInactiveAlbumentations(transforms):
         raise ValueError("Albumentations is installed and would apply undeclared training augmentations.")
 
 
-def replaceHorizontalFlip(transforms, flip):
+def horizontalFlipPosition(transforms):
     positions = [index for index, item in enumerate(transforms.transforms)
                  if isinstance(item, RandomFlip) and item.direction == "horizontal"]
     if len(positions) != 1:
         raise ValueError("Expected exactly one native horizontal flip in the training pipeline.")
-    transforms.transforms[positions[0]] = flip
+    return positions[0]
+
+
+def replaceHorizontalFlip(transforms, flip):
+    transforms.transforms[horizontalFlipPosition(transforms)] = flip
 
 
 def requireNativeKeypointFlip(transforms, classMap):
@@ -61,15 +65,22 @@ def installTrainingTransforms(dataset, args, config, task, recordOf):
               if origins[recordOf(label)] in block["exemptOrigins"]}
     plainArgs = SimpleNamespace(**{**vars(args), **dict.fromkeys(augmentationKeys, 0.0)})
     plain = dataset.build_transforms(hyp=plainArgs)
-    classMap = mirroredClassIndices(task["classes"])
+    policy = augmentationPolicies[block["policy"]]
+    flip = installHorizontalFlip(dataset, args, policy["flip"], task["classes"])
+    dataset.transforms = OriginGatedTransforms(dataset.transforms, plain, exempt)
+    return {"policy": block["policy"], "exemptOrigins": block["exemptOrigins"],
+            "values": {key: getattr(args, key) for key in policy["bounds"]}, **flip,
+            "trainingRecords": len(dataset.labels), "exemptRecords": len(exempt)}
+
+
+def installHorizontalFlip(dataset, args, mode, names):
+    if mode == "classPreserving":
+        horizontalFlipPosition(dataset.transforms)
+        return {"horizontalFlip": "classPreserving"}
+    classMap = mirroredClassIndices(names)
     if hasattr(dataset, "poseLabels"):
         requireNativeKeypointFlip(dataset.transforms, classMap)
     else:
         replaceHorizontalFlip(dataset.transforms, SideSwapFlip(args.fliplr, classMap))
-    dataset.transforms = OriginGatedTransforms(dataset.transforms, plain, exempt)
-    names = task["classes"]
     mapKey = "horizontalFlipKeypointMap" if hasattr(dataset, "poseLabels") else "horizontalFlipClassMap"
-    return {"policy": block["policy"], "exemptOrigins": block["exemptOrigins"],
-            "values": {key: getattr(args, key) for key in augmentationPolicies[block["policy"]]},
-            mapKey: {names[index]: names[target] for index, target in enumerate(classMap) if index != target},
-            "trainingRecords": len(dataset.labels), "exemptRecords": len(exempt)}
+    return {mapKey: {names[index]: names[target] for index, target in enumerate(classMap) if index != target}}

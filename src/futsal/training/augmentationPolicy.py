@@ -5,10 +5,15 @@ from futsal.geometry.courtModel import landmarkNames
 augmentationKeys = ("hsv_h", "hsv_s", "hsv_v", "degrees", "translate", "scale", "shear",
                     "perspective", "flipud", "fliplr", "mosaic", "mixup", "copy_paste", "cutmix",
                     "multi_scale", "close_mosaic")
-# Upper bounds of the keys each policy may enable; every other augmentation key stays zero.
+# Each policy names the single-stage tasks it supports, how a horizontal flip treats classes, and the
+# upper bounds of the keys it may enable; every other augmentation key stays zero.
 augmentationPolicies = {
-    "courtSideSwapLight": {"hsv_h": 0.1, "hsv_s": 0.9, "hsv_v": 0.9, "translate": 0.3,
-                           "scale": 0.5, "degrees": 10.0, "perspective": 0.001, "fliplr": 1.0},
+    "courtSideSwapLight": {"tasks": {"courtPoints"}, "flip": "sideSwap",
+                           "bounds": {"hsv_h": 0.1, "hsv_s": 0.9, "hsv_v": 0.9, "translate": 0.3,
+                                      "scale": 0.5, "degrees": 10.0, "perspective": 0.001, "fliplr": 1.0}},
+    "objectLight": {"tasks": {"ballPlayer", "ballOnly", "playerOnly"}, "flip": "classPreserving",
+                    "bounds": {"hsv_h": 0.1, "hsv_s": 0.9, "hsv_v": 0.9, "translate": 0.3,
+                               "scale": 0.5, "fliplr": 1.0}},
 }
 exemptibleOrigins = {"synthetic"}
 
@@ -21,12 +26,14 @@ def validateAugmentation(block, stageIds):
     origins = block["exemptOrigins"]
     if not isinstance(origins, list) or len(set(origins)) != len(origins) or set(origins) - exemptibleOrigins:
         raise ValueError(f"exemptOrigins must be distinct values from {sorted(exemptibleOrigins)}.")
-    if stageIds != ["courtPoints"]:
-        raise ValueError("Augmentation policies are supported only for independent courtPoints training.")
+    tasks = augmentationPolicies[block["policy"]]["tasks"]
+    if len(stageIds) != 1 or stageIds[0] not in tasks:
+        raise ValueError(f"Augmentation policy {block['policy']} supports only independent training of "
+                         f"{', '.join(sorted(tasks))}.")
 
 
 def validateAugmentationValues(parameters, policy):
-    bounds = augmentationPolicies[policy] if policy else {}
+    bounds = augmentationPolicies[policy]["bounds"] if policy else {}
     for key in augmentationKeys:
         value = parameters[key]
         if type(value) not in {int, float} or not math.isfinite(value):

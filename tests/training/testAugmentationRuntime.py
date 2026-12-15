@@ -1,11 +1,15 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from ultralytics.data.augment import Albumentations, Compose, RandomFlip
 from ultralytics.utils.instance import Instances
 
+from futsal.training.augmentationPolicy import augmentationKeys
 from futsal.training.augmentationRuntime import (
     OriginGatedTransforms,
     SideSwapFlip,
+    installTrainingTransforms,
     replaceHorizontalFlip,
     requireInactiveAlbumentations,
 )
@@ -55,3 +59,21 @@ def testActiveAlbumentationsIsRejected():
     step.transform = object()
     with pytest.raises(ValueError, match="undeclared training augmentations"):
         requireInactiveAlbumentations(Compose([step]))
+
+
+def testObjectPolicyKeepsTheNativeClassPreservingFlip():
+    nativeFlip = RandomFlip(direction="horizontal", p=0.5)
+    labels = [{"im_file": f"{name}.jpg", "recordId": name} for name in ("own", "public")]
+    dataset = SimpleNamespace(transforms=Compose([nativeFlip]), labels=labels,
+                              build_transforms=lambda hyp: lambda sample: "plain")
+    args = SimpleNamespace(**dict.fromkeys(augmentationKeys, 0.0), hsv_h=0.015, hsv_s=0.7, hsv_v=0.4,
+                           translate=0.1, scale=0.5, fliplr=0.5)
+    task = {"classes": ["ball", "player"],
+            "training": [{"recordId": "own", "origin": "own"}, {"recordId": "public", "origin": "public"}]}
+    config = {"augmentation": {"policy": "objectLight", "exemptOrigins": []}}
+    audit = installTrainingTransforms(dataset, args, config, task, lambda label: label["recordId"])
+    assert dataset.transforms.augmented.transforms == [nativeFlip] and not dataset.transforms.plainFiles
+    assert audit == {"policy": "objectLight", "exemptOrigins": [], "horizontalFlip": "classPreserving",
+                     "values": {"hsv_h": 0.015, "hsv_s": 0.7, "hsv_v": 0.4, "translate": 0.1, "scale": 0.5,
+                                "fliplr": 0.5},
+                     "trainingRecords": 2, "exemptRecords": 0}
