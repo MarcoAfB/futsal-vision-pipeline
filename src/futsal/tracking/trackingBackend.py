@@ -63,8 +63,8 @@ class NativeTracker:
         arguments = {"imgsz": config["imgsz"], "batch": 1, "half": False, "device": self.device,
                      "seed": config["seed"], "deterministic": True, "workers": 0, "plots": False,
                      "conf": config["detectorConfidence"], "max_det": config["maxDetections"],
-                     "nms": False, "end2end": True, "rect": False, "augment": False, "verbose": False,
-                     "save": False, "save_txt": False, "save_crop": False, "show": False}
+                     "nms": False, "end2end": True, "rect": config.get("rect", False), "augment": False,
+                     "verbose": False, "save": False, "save_txt": False, "save_crop": False, "show": False}
         if self.trackerPath is None:
             result = self.model.predict(image, **arguments)[0]
         else:
