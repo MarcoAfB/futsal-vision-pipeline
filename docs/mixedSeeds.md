@@ -83,3 +83,5 @@ independent matches. The seed42 ball + player and player models were trained fro
 checkout. That difference should be stated when they are pooled with clean replicates.
 
 The augmented court model has its own seed queue, described in [courtSeeds.md](courtSeeds.md).
+The same queue trains the augmented mixed profiles with `FUTSAL_AUGMENTED=1`; see
+[objectAugmentation.md](objectAugmentation.md).

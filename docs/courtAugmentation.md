@@ -38,7 +38,8 @@ copy-paste, must remain zero.
 | `degrees` / `perspective` | 3.0 / 0.0001 | 10 / 0.001 |
 | `fliplr` | 0.5 | 1.0 |
 
-Policies are accepted only for independent `courtPoints` training. Perspective
+This policy is accepted only for independent `courtPoints` training; the mixed
+object models use [`objectLight`](objectAugmentation.md). Perspective
 is kept small because at 960 px a value of 0.0003 already changes the
 homogeneous scale by about 14% at the image border.
 
