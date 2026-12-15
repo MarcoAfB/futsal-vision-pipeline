@@ -4,6 +4,8 @@
 # seed by seed, so an interrupted queue leaves complete seed sets. FUTSAL_SEEDS (default 43 44 45 46),
 # FUTSAL_SEED_MODELS (default ballPlayer ball player) and FUTSAL_MODEL_SIZE (default m) select the work;
 # set FUTSAL_SEED_GROUP to the printed group to resume. The three mixed views must already exist.
+# FUTSAL_AUGMENTED=1 uses the *MixedAugmented profiles instead (default seeds 42 43 44 45 46); see
+# docs/objectAugmentation.md.
 (
 set -euo pipefail
 cd "${FUTSAL_CODE:-/home/user_marco/futsal-vision-pipeline}"
@@ -35,7 +37,12 @@ declare -A views=(
   [ball]="${FUTSAL_BALL_VIEW:-$FUTSAL_WORK/data/views/ballMixedV1}"
   [player]="${FUTSAL_PLAYER_MIXED_VIEW:-$FUTSAL_WORK/data/views/playerMixedV1}"
 )
-seeds="${FUTSAL_SEEDS:-43 44 45 46}"
+case "${FUTSAL_AUGMENTED:-0}" in
+  0) profile='' defaultSeeds='43 44 45 46' ;;
+  1) profile=Augmented defaultSeeds='42 43 44 45 46' ;;
+  *) echo 'FUTSAL_AUGMENTED must be 0 or 1.' >&2; exit 2 ;;
+esac
+seeds="${FUTSAL_SEEDS:-$defaultSeeds}"
 models="${FUTSAL_SEED_MODELS:-ballPlayer ball player}"
 size="${FUTSAL_MODEL_SIZE:-m}"
 group="${FUTSAL_SEED_GROUP:-$(date -u +%Y%m%dT%H%M%S)_$$}"
@@ -45,16 +52,21 @@ for model in $models; do
     echo "Missing $model view ${views[$model]}; prepare it with the mixed workflow first." >&2
     exit 2
   }
+  [[ -z "$profile" || -f "configs/training/${curricula[$model]}$profile.yaml" ]] || {
+    echo "This checkout has no augmented $model profile; update it first." >&2
+    exit 2
+  }
 done
 printf 'Seed group: %s (set FUTSAL_SEED_GROUP to this value to resume)\n' "$group"
 
 for seed in $seeds; do
   for model in $models; do
     checkCheckout
-    campaignDir="$FUTSAL_WORK/launch/${curricula[$model]}${size^^}Seed${seed}_${group}"
+    campaignDir="$FUTSAL_WORK/launch/${curricula[$model]}$profile${size^^}Seed${seed}_${group}"
     arguments=(train --workDir "$FUTSAL_WORK" --datasetDir "${views[$model]}"
       --mediaStoreDir "$FUTSAL_WORK/data/mediaStore" --campaignDir "$campaignDir"
       --modelSizes "$size" --seed "$seed")
+    [[ -z "$profile" ]] || arguments+=(--config "configs/training/${curricula[$model]}$profile.yaml")
     if [[ -f "$campaignDir/campaign.json" ]]; then
       status="$("$pythonBin" -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"])' "$campaignDir/campaign.json")"
       if [[ "$status" == completed ]]; then

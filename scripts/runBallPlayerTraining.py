@@ -1,12 +1,11 @@
 import argparse
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
 from futsal.datasets.datasetFiles import readJson
 from futsal.datasets.objectCurriculum import prepareObjectCurriculum
 from futsal.training.modelWeights import modelSizes
-from futsal.training.objectCampaign import trainCampaign, worker
+from futsal.training.objectCampaign import defaultCampaignName, trainCampaign, worker
 
 
 def main(argv=None):
@@ -45,8 +44,7 @@ def main(argv=None):
             raise ValueError("Model sizes must be unique.")
         if args.resume and args.campaignDir is None:
             raise ValueError("--resume requires --campaignDir.")
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-        directory = args.campaignDir or args.workDir / "launch" / f"ballPlayerMixedAllSizesSeed{42 if args.seed is None else args.seed}_{stamp}"
+        directory = args.campaignDir or args.workDir / "launch" / defaultCampaignName("ballPlayerMixed", args.config, args.seed)
         return trainCampaign(project, Path(__file__).resolve(), datasetDir=args.datasetDir,
             mediaStoreDir=args.mediaStoreDir, workDir=args.workDir, campaignDir=directory,
             configPath=args.config, evaluationConfig=args.evaluationConfig,

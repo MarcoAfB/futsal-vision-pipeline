@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -19,6 +20,12 @@ from futsal.training.trainingConfig import (
     stageParameters,
 )
 from futsal.training.trainingRun import utcNow
+
+
+def defaultCampaignName(stem, configPath, seed):
+    augmented = "augmentation" in yaml.safe_load(Path(configPath).read_text(encoding="utf-8"))
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    return f"{stem}{'Augmented' if augmented else ''}AllSizesSeed{42 if seed is None else seed}_{stamp}"
 
 
 @contextmanager

@@ -18,3 +18,7 @@ def testMixedLaunchersForwardSeedAndNameCampaignAfterIt(script, stem, monkeypatc
     assert launcher.main([*arguments, "--seed", "43"]) == 0
     assert calls[0]["seed"] is None and calls[0]["campaignDir"].name.startswith(f"{stem}AllSizesSeed42_")
     assert calls[1]["seed"] == 43 and calls[1]["campaignDir"].name.startswith(f"{stem}AllSizesSeed43_")
+    profile = Path("configs/training") / f"{stem}Augmented.yaml"
+    assert launcher.main([*arguments, "--seed", "44", "--config", str(profile)]) == 0
+    assert calls[2]["configPath"] == profile and calls[2]["seed"] == 44
+    assert calls[2]["campaignDir"].name.startswith(f"{stem}AugmentedAllSizesSeed44_")
