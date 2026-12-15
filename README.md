@@ -59,6 +59,10 @@ corridors and penalty areas, and `measureTeamShape` measures the [team shape](do
 centroid, width, depth and mean trajectory positions, both from a heatmap archive.
 `benchmarkInference` measures the [inference cost](docs/inferenceCost.md) of the
 four detector configurations on the same validation frames.
+`analyzeVideo` runs the whole [video analysis](docs/videoAnalysis.md) on a short clip:
+ball, tracked players, court homographies, teams, possession, positions, distances,
+zones and team shape, with an annotated video (`renderVideo` redraws it with other layers)
+and a report.
 
 ## Development
 

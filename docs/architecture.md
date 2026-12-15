@@ -27,7 +27,8 @@ importing a subpackage does not eagerly load its workflows or optional backends.
 | `geometry` | Define the metric court, estimate gated court homographies and project image points onto the court. | `courtModel`, `homographyEstimation`, `courtProjection` |
 | `teams` | Crop athlete torsos, embed their appearance, cluster each match and assign team/role classes from court-side evidence. | `athleteCrops`, `appearanceFeatures`, `teamClustering`, `clusterRoles`, `sideEvidence` |
 | `evaluation` | Validate selections and predictions, run archived checkpoints and calculate detection/native-point, homography and team-assignment metrics. | `evaluationData`, `evaluationBackend`, `evaluationMetrics`, `pointMetrics`, `evaluationRun`, `homographyMetrics`, `homographyRun`, `teamFeatureRun`, `teamMetrics`, `teamRun` |
-| `reporting` | Render inventory/research reports, select examples, produce figures and coordinate research CLI processing. | `report`, `researchExamples`, `reportExamples`, `researchFigures`, `researchReport`, `researchCli`, `homographyReport`, `homographyFigures`, `teamReport` |
+| `reporting` | Render inventory/research reports, select examples, produce figures and coordinate research CLI processing. | `report`, `researchExamples`, `reportExamples`, `researchFigures`, `researchReport`, `researchCli`, `homographyReport`, `homographyFigures`, `teamReport`, `videoReport` |
+| `video` | Apply the working pipeline to an unannotated clip: read frames, run the three models, assemble geometry, teams and statistics from the evaluation rules, and render annotated video. | `videoSource`, `videoConfig`, `frameInference`, `videoGeometry`, `videoTeams`, `videoStatistics`, `videoRendering`, `videoAnalysis`, `videoCli` |
 
 Keep additions in the subpackage that owns their behavior. Format readers belong
 in `annotations`; dataset eligibility and export policy belong in `datasets`;
