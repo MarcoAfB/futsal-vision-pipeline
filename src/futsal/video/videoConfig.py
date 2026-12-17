@@ -106,14 +106,20 @@ def framesAt(referenceFrames, referenceRate, videoRate, minimum):
 def clipTiming(settings, framesPerSecond):
     """Frame-count parameters converted through seconds from the reference frame rate to the clip's."""
     reference = settings["video"]["referenceFramesPerSecond"]
-    possession, fill = settings["possession"], settings["homographyFill"]
+    possession, fill, team = settings["possession"], settings["homographyFill"], settings["teamAssignment"]
+    original = {"holdFrames": possession["holdFrames"], "switchFrames": possession["switchFrames"],
+                "maxGapFrames": fill["maxGapFrames"]}
     converted = {"holdFrames": framesAt(possession["holdFrames"], reference, framesPerSecond, 0),
                  "switchFrames": framesAt(possession["switchFrames"], reference, framesPerSecond, 1),
                  "maxGapFrames": framesAt(fill["maxGapFrames"], reference, framesPerSecond, 1)}
+    rules = team.get("trackRules")
+    if rules is not None:
+        # One crop per frame of a track, so the clean-crop run converts like a frame count.
+        original["splitMinVotes"] = rules["splitMinVotes"]
+        converted["splitMinVotes"] = framesAt(rules["splitMinVotes"], reference, framesPerSecond, 1)
+        team = {**team, "trackRules": {**rules, "splitMinVotes": converted["splitMinVotes"]}}
     return {"framesPerSecond": framesPerSecond, "referenceFramesPerSecond": reference,
-            "reference": {"holdFrames": possession["holdFrames"], "switchFrames": possession["switchFrames"],
-                          "maxGapFrames": fill["maxGapFrames"]},
-            "clip": converted,
+            "reference": original, "clip": converted, "teamAssignment": team,
             "possession": {**possession, "holdFrames": converted["holdFrames"],
                            "switchFrames": converted["switchFrames"], "framesPerSecond": framesPerSecond},
             "teamShape": {**settings["teamShape"], "framesPerSecond": framesPerSecond}}

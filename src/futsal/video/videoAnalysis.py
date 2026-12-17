@@ -72,7 +72,7 @@ def analyseClip(video, frameRange, settings, timing, detectors, embed, evidenceD
     progress("Court geometry: temporal fill and PTZ camera...")
     geometryRows, geometry = clipGeometry(frames, court, settings, timing)
     progress("Teams and goalkeepers per track...")
-    teams = clipTeams(crops, features, geometryRows, settings["geometry"], settings["teamAssignment"], progress)
+    teams = clipTeams(crops, features, geometryRows, settings["geometry"], timing["teamAssignment"], progress)
     progress("Statistics...")
     tables, summary = clipStatistics(frames, geometryRows, settings, timing, teams["labels"])
     overlays = frameOverlays(frames, geometryRows, teams["labels"], tables["possessionFrames"], tables["positions"],

@@ -38,7 +38,7 @@ configs:
   homographyFill: configs/evaluation/homographyFill.yaml
   ptzCamera: configs/evaluation/ptzCamera.yaml
   teamFeatures: configs/evaluation/teamFeatures.yaml
-  teamAssignment: configs/evaluation/teamAssignment.yaml
+  teamAssignment: configs/evaluation/teamAssignmentRules.yaml
   possession: configs/evaluation/possession.yaml
   heatmaps: configs/evaluation/heatmaps.yaml
   teamShape: configs/evaluation/teamShape.yaml

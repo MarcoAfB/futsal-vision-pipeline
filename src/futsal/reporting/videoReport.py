@@ -89,6 +89,15 @@ def teamLines(evidence, summary):
               "names); goalkeeper tracks: "
               f"{len(decision['goalkeeperTracks'])}.", "",
               *markdownTable(["Team class", "Tracks"], sorted(summary["tracks"]["byTeamClass"].items()))]
+    limits = decision.get("teamLimits")
+    if limits is not None:
+        unassigned = {**decision["unassignedParts"], "teamLimitExcess": limits["excess"]}
+        lines += [f"Track rules: {decision['splitTracks']} tracks split, {decision['trackParts']} track parts. "
+                  f"{limits['overflowFrames']} frame-team pairs held more outfield players than the limit; "
+                  f"{limits['goalkeepers']} parts became goalkeepers and {limits['excess']} lost their team. "
+                  "Players without a team are drawn as `?F` (non-team cluster, such as a referee), `?O` "
+                  "(off the court) or `?L` (over the team limit).", "",
+                  *markdownTable(["Reason without a team", "Track parts"], sorted(unassigned.items()))]
     return lines
 
 
