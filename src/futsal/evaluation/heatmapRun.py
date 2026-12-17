@@ -135,6 +135,12 @@ def comparisonRow(cohort, matchId, group, predicted, reference, court, cell):
     return row
 
 
+def trackClass(items):
+    """The most observed team class of a trajectory; a split track may carry several, one per part."""
+    counts = Counter(row["teamClass"] for row in items if row["teamClass"])
+    return min(counts, key=lambda name: (-counts[name], name)) if counts else None
+
+
 def trackRows(observations, courts):
     tracks = defaultdict(list)
     for row in observations:
@@ -144,7 +150,7 @@ def trackRows(observations, courts):
         points = [(row["courtXMeters"], row["courtYMeters"]) for row in items if row["positionStatus"] == "valid"]
         centre = centroid(points)
         rows.append({"matchId": matchId, "segmentId": segmentId, "trackId": trackId,
-                     "teamClass": next((row["teamClass"] for row in items if row["teamClass"]), None),
+                     "teamClass": trackClass(items),
                      "observations": len(items), "validPositions": len(points),
                      "centroidXMeters": centre[0] if centre else None,
                      "centroidYMeters": centre[1] if centre else None,

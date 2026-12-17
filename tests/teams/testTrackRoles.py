@@ -43,8 +43,9 @@ def testGoalZoneTrackTakesItsOwnSideOverItsCluster():
     assert classes[:3] == ["goalkeeperTeamA"] * 3 and assigned[0]["source"] == "trackGoalZone"
     assert classes[3:] == ["outfieldPlayerTeamA"] * 3 + ["outfieldPlayerTeamB"] * 3
     assert decision["outfieldNaming"]["source"] == "meanX"
-    assert decision["goalkeeperTracks"] == [{"segmentId": "video01:interval:0", "trackId": 1, "members": 3,
-                                             "side": "A", "source": "trackGoalZone", "strength": [1, 3]}]
+    assert decision["goalkeeperTracks"] == [{"segmentId": "video01:interval:0", "trackId": 1, "trackPart": 0,
+                                             "members": 3, "side": "A", "source": "trackGoalZone",
+                                             "strength": [1, 3]}]
 
 
 def testProjectedTrackAwayFromGoalsStaysOutfield():

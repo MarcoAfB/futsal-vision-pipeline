@@ -6,16 +6,20 @@ from futsal.evaluation.teamRun import sealedKind
 
 
 def trackLabels(rows):
-    """Team class per (recordId, segmentId, trackId); one class per trajectory is a contract of the input."""
+    """Team class per (recordId, segmentId, trackId); one class per track part is a contract of the input.
+
+    Archives written before tracks could be split hold a single part 0 per trajectory.
+    """
     labels, classes = {}, {}
     for row in rows:
         key = (row["recordId"], row["segmentId"], row["trackId"])
-        track = (row["segmentId"], row["trackId"])
+        part = (row["segmentId"], row["trackId"], row.get("trackPart", 0))
         if key in labels:
-            raise ValueError(f"Team evaluation repeats track {track} in {row['recordId']}.")
-        if classes.setdefault(track, row["className"]) != row["className"]:
-            raise ValueError(f"Team evaluation assigns more than one class to track {track}.")
-        labels[key] = {"teamClass": row["className"], "role": row["role"]}
+            raise ValueError(f"Team evaluation repeats track {part[:2]} in {row['recordId']}.")
+        if classes.setdefault(part, row["className"]) != row["className"]:
+            raise ValueError(f"Team evaluation assigns more than one class to track part {part}.")
+        labels[key] = {"teamClass": row["className"], "role": row["role"],
+                       "unassignedReason": row.get("unassignedReason")}
     return labels
 
 

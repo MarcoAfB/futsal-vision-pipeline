@@ -1,0 +1,30 @@
+schemaVersion: 1
+# The frozen team assignment of teamAssignment.yaml with the track consistency rules. The rule values
+# were declared on 2026-12-16 from futsal rules and the observed failure modes, before any validation
+# measurement with them; do not tune them on validation matches.
+featureKind: siglip
+reduction: umap
+umapComponents: 3
+umapNeighbors: 15
+umapMinDistance: 0.1
+clusterCount: 4
+seed: 42
+minCleanCrops: 20
+homographyStatuses: [verified]
+goalRadiusMeters: 4.0
+goalkeeperZoneMin: 0.5
+goalkeeperSideMin: 0.8
+goalkeeperMaxShare: 0.25
+# Minimum projected members or side votes before a geometric rule is applied.
+minEvidence: 3
+matchIou: 0.5
+trackRules:
+  # A track splits where its clean crops stay in another appearance cluster for this many crops
+  # (0.5 s at 30 fps); the video analysis converts it to the clip frame rate.
+  splitMinVotes: 15
+  # Parts mostly in a cluster that is neither team nor goalkeeper (typically referees) get no team.
+  foreignClusterUnassigned: true
+  # Parts whose median position lies this far outside the court get no team (the homography margin).
+  offCourtMarginMeters: 2.0
+  # Futsal fields five players per team, one of them the goalkeeper.
+  maxOutfieldPerTeam: 4

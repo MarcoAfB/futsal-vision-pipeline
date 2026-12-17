@@ -1,5 +1,6 @@
 import math
 import traceback
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -19,13 +20,29 @@ from futsal.training.trainingRun import snapshotCode, utcNow
 fractionFields = {"umapMinDistance", "goalkeeperZoneMin", "goalkeeperSideMin", "goalkeeperMaxShare", "matchIou"}
 integerFields = {"umapComponents", "umapNeighbors", "clusterCount", "seed", "minCleanCrops", "minEvidence"}
 homographyStatuses = ("verified", "minimal")
+trackRuleFields = {"splitMinVotes", "foreignClusterUnassigned", "offCourtMarginMeters", "maxOutfieldPerTeam"}
+
+
+def checkTrackRules(rules):
+    if not isinstance(rules, dict) or set(rules) != trackRuleFields:
+        raise ValueError(f"trackRules must define exactly {sorted(trackRuleFields)}.")
+    if any(type(rules[key]) is not int or rules[key] < 1 for key in ("splitMinVotes", "maxOutfieldPerTeam")):
+        raise ValueError("splitMinVotes and maxOutfieldPerTeam must be positive integers.")
+    if type(rules["foreignClusterUnassigned"]) is not bool:
+        raise ValueError("foreignClusterUnassigned must be a boolean.")
+    margin = rules["offCourtMarginMeters"]
+    if type(margin) not in {int, float} or not math.isfinite(margin) or margin < 0:
+        raise ValueError("offCourtMarginMeters must be a finite non-negative number.")
 
 
 def loadTeamAssignmentConfig(path):
+    """The team assignment settings; the optional trackRules block enables the track consistency rules."""
     config, evidence = readYaml(Path(path))
-    if set(config) != {"schemaVersion", "featureKind", "reduction", "homographyStatuses", "goalRadiusMeters"} | \
-            fractionFields | integerFields:
+    if set(config) - {"trackRules"} != {"schemaVersion", "featureKind", "reduction", "homographyStatuses",
+                                        "goalRadiusMeters"} | fractionFields | integerFields:
         raise ValueError("Unexpected or missing team assignment configuration fields.")
+    if "trackRules" in config:
+        checkTrackRules(config["trackRules"])
     if config["schemaVersion"] != 1:
         raise ValueError("Only team assignment schemaVersion 1 is supported.")
     if config["featureKind"] not in {"siglip", "colorHistogram"} or config["reduction"] not in {"umap", "none"}:
@@ -81,7 +98,8 @@ def trackAssignmentRows(matchRows, votes, labels, assigned, classNames, position
         cluster = int(next(clusters)) if vote else None
         if role is not None:
             rows.append({**assignmentRow(row, cluster, role, className, position), "segmentId": row["segmentId"],
-                         "trackId": row["trackId"], "inherited": not vote})
+                         "trackId": row["trackId"], "trackPart": role["trackPart"], "inherited": not vote,
+                         "unassignedReason": role["source"] if role["role"] == "unassigned" else None})
     return rows
 
 
@@ -181,7 +199,10 @@ def evaluateTeams(featuresDir, homographyEvaluationDir, referenceEvaluationDir, 
             summary["track"] = scoreAssignment(cohortReferences, assignedPredictions(
                 cohortReferences, trackAssignments), scoring)
             summary["cohort"].update(tracks=sum(item["tracks"] for item in trackDecisions.values()),
-                                     inheritedDetections=sum(row["inherited"] for row in trackAssignments))
+                                     inheritedDetections=sum(row["inherited"] for row in trackAssignments),
+                                     unassignedTrackDetections=dict(Counter(
+                                         row["unassignedReason"] for row in trackAssignments
+                                         if row["unassignedReason"])))
             writeJsonLines(evidenceDir / "trackAssignments.jsonl", trackAssignments)
             writeJson(evidenceDir / "trackMatches.json", trackDecisions)
         writeJson(evidenceDir / "summary.json", summary)

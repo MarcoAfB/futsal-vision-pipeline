@@ -83,9 +83,10 @@ def assignMatch(features, clean, positions, sideVotes, recordIds, court, config)
     evidence = clusterEvidence(labels, positions, sideVotes, court, config)
     roles, teams = clusterRoles(centers, evidence, config)
     assigned = detectionRoles(labels, points, centers, recordIds, roles, teams)
-    for item, point in zip(assigned, points, strict=True):
+    for item, point, label in zip(assigned, points, labels, strict=True):
         # The outfield team a detection would join; a track-level vote reads it for goalkeepers too.
         item["teamVote"] = item["team"] if item["role"] == "outfield" else nearestTeam(point, centers, teams)
+        item["cluster"] = int(label)
     teamOf = np.array([item.get("team", -1) for item in assigned])
     names, namingSource, meanX = outfieldNames(teams, teamOf, positions, config["minEvidence"])
     classNames = [f"outfieldPlayerTeam{names[item['team']]}" if item["role"] == "outfield"
