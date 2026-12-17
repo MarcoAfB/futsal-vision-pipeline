@@ -8,14 +8,14 @@ from futsal.teams.trackRules import splitTrack
 court = {"length": 40.0, "width": 20.0}
 baseConfig = {"minEvidence": 3, "goalRadiusMeters": 4.0, "goalkeeperZoneMin": 0.5}
 segment = "clip:segment001"
-# Clusters 0 and 1 are the outfield teams, cluster 2 the side B goalkeeper and cluster 3 a group
-# merged into team 1, such as the referees.
+# Clusters 0 and 1 are the outfield teams and cluster 2 the side B goalkeeper; teamDistance is the
+# cosine distance of a crop to its team's appearance.
 unprojected = [np.nan, np.nan]
 
 
 def rules(**overrides):
-    return {**baseConfig, "trackRules": {"splitMinVotes": 3, "foreignClusterUnassigned": True,
-                                         "offCourtMarginMeters": 2.0, "maxOutfieldPerTeam": 4, **overrides}}
+    return {**baseConfig, "trackRules": {"splitMinVotes": 3, "offCourtMarginMeters": 2.0, "maxOutfieldPerTeam": 4,
+                                         "minOverflowFrames": 2, **overrides}}
 
 
 def row(frame, track, clean=True):
@@ -23,16 +23,19 @@ def row(frame, track, clean=True):
             "clean": clean}
 
 
-def outfield(team):
-    return {"role": "outfield", "team": team, "teamVote": team, "source": "largestCluster", "cluster": team}
+def outfield(team, distance=0.1):
+    return {"role": "outfield", "team": team, "teamVote": team, "source": "largestCluster", "cluster": team,
+            "teamDistance": distance}
 
 
-def foreign():
-    return {"role": "outfield", "team": 1, "teamVote": 1, "source": "mergedNearestTeam", "cluster": 3}
+def outlier():
+    """An atypical crop inside the team 1 cluster, such as a referee."""
+    return {"role": "unassigned", "teamVote": 1, "source": "appearanceOutlier", "cluster": 1, "teamDistance": 0.5}
 
 
 def keeper(side="B"):
-    return {"role": "goalkeeper", "side": side, "teamVote": 1, "source": "goalZone", "cluster": 2}
+    return {"role": "goalkeeper", "side": side, "teamVote": 1, "source": "goalZone", "cluster": 2,
+            "teamDistance": 0.3}
 
 
 def clusters(labels, clean=True):
@@ -91,24 +94,26 @@ def testSplitTrackFreesTheGoalkeeperSlotOfTheSwitchedPlayer():
 def refereeScene():
     """Track 6 is a referee; track 3 follows the other referee, then a team 1 player after an ID switch."""
     rows = [row(frame, track) for track in (1, 6, 3) for frame in range(8)]
-    votes = [outfield(0)] * 8 + [foreign()] * 8 + [foreign()] * 4 + [outfield(1)] * 4
+    votes = [outfield(0)] * 8 + [outlier()] * 8 + [outlier()] * 4 + [outfield(1)] * 4
     return rows, votes, np.array([unprojected] * 24, dtype=float)
 
 
-def testRefereeClusterPartsStayWithoutATeam():
+def testAtypicalAppearancePartsStayWithoutATeam():
     rows, votes, positions = refereeScene()
     assigned, classes, decision = assignTracks(rows, votes, positions, court, [0, 1], rules())
 
     assert classes == ["outfieldPlayerTeamA"] * 8 + [None] * 12 + ["outfieldPlayerTeamB"] * 4
-    assert {assigned[index]["source"] for index in range(8, 20)} == {"foreignCluster"}
-    assert decision["unassignedParts"] == {"foreignCluster": 2}
+    assert {assigned[index]["source"] for index in range(8, 20)} == {"appearanceOutlier"}
+    assert decision["unassignedParts"] == {"appearanceOutlier": 2} and decision["splitTracks"] == 1
 
 
-def testRefereeClusterJoinsItsNearestTeamWhenTheRuleIsOff():
-    rows, votes, positions = refereeScene()
-    _, classes, _ = assignTracks(rows, votes, positions, court, [0, 1], rules(foreignClusterUnassigned=False))
+def testOccasionalAtypicalCropTakesTheTeamOfItsPart():
+    rows = [row(frame, 1) for frame in range(6)]
+    votes = [outfield(1)] * 2 + [outlier()] + [outfield(1)] * 3
+    _, classes, decision = assignTracks(rows, votes, np.array([unprojected] * 6, dtype=float), court, [0, 1],
+                                        rules())
 
-    assert classes[8:] == ["outfieldPlayerTeamB"] * 16
+    assert classes == ["outfieldPlayerTeamB"] * 6 and decision["unassignedParts"] == {}
 
 
 def testTrackParkedBeyondTheCourtMarginStaysWithoutATeam():
@@ -121,39 +126,30 @@ def testTrackParkedBeyondTheCourtMarginStaysWithoutATeam():
     assert assigned[0]["source"] == "offCourt" and decision["unassignedParts"] == {"offCourt": 1}
 
 
-def crowdedTeam(fifth):
-    """Five team 1 parts share frames 0-1; the fifth has only two detections, the others three."""
-    rows = [row(frame, track) for track in (1, 2, 3, 4) for frame in range(3)] + [row(0, 5), row(1, 5)]
-    rows += [row(frame, 9) for frame in range(3)] + [row(5, 7)]
-    votes = [outfield(1)] * 12 + [fifth] * 2 + [outfield(0)] * 3 + [keeper()]
+def crowdedTeam():
+    """Five team 1 parts share frames 0-1: track 4 has the fewest detections, track 5 the least typical
+    appearance (a referee inside the team cluster with too few atypical crops to be flagged)."""
+    rows = [row(frame, track) for track in (1, 2, 3) for frame in range(3)] + [row(0, 4), row(1, 4)]
+    rows += [row(frame, track) for track in (5, 9) for frame in range(3)]
+    votes = [outfield(1)] * 11 + [outfield(1, distance=0.4)] * 3 + [outfield(0)] * 3
     return rows, votes, np.array([unprojected] * len(rows), dtype=float)
 
 
-def testWeakestOfFiveOutfieldPartsInAFrameStaysWithoutATeam():
-    rows, votes, positions = crowdedTeam(outfield(1))
+def testLeastTypicalOfFiveOutfieldPartsInAFrameStaysWithoutATeam():
+    rows, votes, positions = crowdedTeam()
     assigned, classes, decision = assignTracks(rows, votes, positions, court, [0, 1], rules())
 
-    assert classes[:12] == ["outfieldPlayerTeamB"] * 12 and classes[12:14] == [None, None]
-    assert assigned[12]["source"] == "teamLimitExcess"
-    assert decision["teamLimits"] == {"overflowFrames": 2, "goalkeepers": 0, "excess": 1}
+    assert classes[:11] == ["outfieldPlayerTeamB"] * 11 and classes[11:14] == [None] * 3
+    assert classes[14:] == ["outfieldPlayerTeamA"] * 3 and assigned[11]["source"] == "teamLimitExcess"
+    assert decision["teamLimits"] == {"overflowFrames": 2, "excess": 1, "remainingOverflowFrames": 0}
 
 
-def testExcessPartOfTheGoalkeeperClusterBecomesTheFreeGoalkeeper():
-    demotedKeeper = {**outfield(1), "source": "frameGoalkeeperLimit", "cluster": 2}
-    rows, votes, positions = crowdedTeam(demotedKeeper)
-    assigned, classes, decision = assignTracks(rows, votes, positions, court, [0, 1], rules())
+def testBriefExcessOfOneTeamIsTolerated():
+    rows, votes, positions = crowdedTeam()
+    _, classes, decision = assignTracks(rows, votes, positions, court, [0, 1], rules(minOverflowFrames=3))
 
-    assert classes[12:14] == ["goalkeeperTeamB"] * 2 and assigned[12]["source"] == "teamLimitGoalkeeper"
-    assert decision["teamLimits"]["goalkeepers"] == 1
-
-
-def testExcessPartOfTheGoalkeeperClusterStaysWithoutATeamWhenTheGoalkeeperIsPresent():
-    demotedKeeper = {**outfield(1), "source": "frameGoalkeeperLimit", "cluster": 2}
-    rows, votes, positions = crowdedTeam(demotedKeeper)
-    rows[-1] = row(1, 7)
-    _, classes, _ = assignTracks(rows, votes, positions, court, [0, 1], rules())
-
-    assert classes[12:14] == [None, None] and classes[-1] == "goalkeeperTeamB"
+    assert classes[:14] == ["outfieldPlayerTeamB"] * 14
+    assert decision["teamLimits"] == {"overflowFrames": 2, "excess": 0, "remainingOverflowFrames": 2}
 
 
 def labelRow(frame, part, className):

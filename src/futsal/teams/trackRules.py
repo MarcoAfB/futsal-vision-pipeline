@@ -4,14 +4,19 @@ from itertools import groupby
 import numpy as np
 
 
-def splitTrack(members, votes, rows, minVotes):
-    """Split one track where its clean crops change appearance cluster for at least minVotes crops.
+def appearanceGroup(vote):
+    return "outlier" if vote["source"] == "appearanceOutlier" else vote["cluster"]
 
+
+def splitTrack(members, votes, rows, minVotes):
+    """Split one track where its clean crops change appearance group for at least minVotes crops.
+
+    The group is the cluster, with atypical outfield crops (appearanceOutlier) as a group of their own.
     members follow the crop row order, which is frame order within a segment. A shorter run of
-    another cluster stays in the part before it (in the first long run at the start of the track),
+    another group stays in the part before it (in the first long run at the start of the track),
     and crops without a clean vote stay in the part they follow.
     """
-    clean = [(position, votes[index]["cluster"]) for position, index in enumerate(members)
+    clean = [(position, appearanceGroup(votes[index])) for position, index in enumerate(members)
              if votes[index] and rows[index]["clean"]]
     starts, current = [], None
     for cluster, run in groupby(clean, key=lambda item: item[1]):
@@ -41,23 +46,18 @@ def offCourt(members, positions, court, config):
 def unassignedParts(tracks, votes, rows, positions, court, config):
     """Track parts left without a team, with the reason.
 
-    foreignCluster: most clean votes come from a cluster that is neither team nor goalkeeper and was
-    merged into the nearest team, typically a referee. offCourt: the median projected position lies
-    outside the court by more than the margin, such as the bench.
+    appearanceOutlier: most clean votes are outfield detections whose appearance is atypical for their
+    team, such as a referee inside a team cluster. offCourt: the median projected position lies outside
+    the court by more than the margin, such as the bench.
     """
-    rules, reasons = config["trackRules"], {}
+    reasons = {}
     for key, members in tracks.items():
-        merged = [vote["source"] == "mergedNearestTeam" for vote in partVotes(members, votes, rows)]
-        if rules["foreignClusterUnassigned"] and 2 * sum(merged) > len(merged):
-            reasons[key] = "foreignCluster"
+        outliers = [vote["source"] == "appearanceOutlier" for vote in partVotes(members, votes, rows)]
+        if 2 * sum(outliers) > len(outliers):
+            reasons[key] = "appearanceOutlier"
         elif offCourt(members, positions, court, config):
             reasons[key] = "offCourt"
     return reasons
-
-
-def mostCommon(values):
-    counts = Counter(values)
-    return min(counts, key=lambda value: (-counts[value], value))
 
 
 def overflowGroups(roles, frames, maxOutfield):
@@ -70,37 +70,29 @@ def overflowGroups(roles, frames, maxOutfield):
     return [keys for keys in groups.values() if len(keys) > maxOutfield]
 
 
-def enforceTeamLimits(tracks, roles, votes, rows, names, maxOutfield):
-    """Keep at most maxOutfield outfield parts per team in any frame, removing the weakest part first.
+def enforceTeamLimits(tracks, roles, votes, rows, maxOutfield, minOverflowFrames):
+    """Remove the team of parts that keep a team above maxOutfield outfield parts; roles is updated in place.
 
-    Weakest means the fewest votes for its team, then the fewest detections. The removed part becomes
-    the goalkeeper of its team when its main cluster is a goalkeeper cluster of the side named like the
-    team and that goalkeeper is free in all its frames; otherwise it stays without a team. roles is
-    updated in place.
+    Only a part in at least minOverflowFrames over-limit frames of its team can lose it, so brief excesses
+    (a substitution, two tracks on one athlete around an ID switch) stay. Among those parts the least
+    typical goes first: the largest mean distance of its votes to their team's appearance, then the
+    fewest detections.
     """
     frames = {key: {rows[index]["recordId"] for index in members} for key, members in tracks.items()}
-    keeperFrames = defaultdict(set)
-    for key, role in roles.items():
-        if role["role"] == "goalkeeper":
-            keeperFrames[role["side"]] |= frames[key]
-    keeperClusters = {vote["cluster"]: vote["side"] for vote in votes if vote and vote["role"] == "goalkeeper"}
 
-    def strength(key):
-        teamVotes = sum(vote["teamVote"] == roles[key]["team"] for vote in partVotes(tracks[key], votes, rows))
-        return teamVotes, len(tracks[key]), key
+    def priority(key):
+        distances = [vote["teamDistance"] for vote in partVotes(tracks[key], votes, rows)]
+        return -float(np.mean(distances)), len(tracks[key]), key
 
     overflowing = overflowGroups(roles, frames, maxOutfield)
-    outcome = {"overflowFrames": len(overflowing), "goalkeepers": 0, "excess": 0}
-    while overflowing:
-        key = min({key for keys in overflowing for key in keys}, key=strength)
-        side = names[roles[key]["team"]]
-        cluster = mostCommon(vote["cluster"] for vote in partVotes(tracks[key], votes, rows))
-        if keeperClusters.get(cluster) == side and not frames[key] & keeperFrames[side]:
-            roles[key] = {"role": "goalkeeper", "side": side, "source": "teamLimitGoalkeeper"}
-            keeperFrames[side] |= frames[key]
-            outcome["goalkeepers"] += 1
-        else:
-            roles[key] = {"role": "unassigned", "source": "teamLimitExcess"}
-            outcome["excess"] += 1
+    outcome = {"overflowFrames": len(overflowing), "excess": 0}
+    while True:
+        counts = Counter(key for keys in overflowing for key in keys)
+        eligible = [key for key, count in counts.items() if count >= minOverflowFrames]
+        if not eligible:
+            break
+        roles[min(eligible, key=priority)] = {"role": "unassigned", "source": "teamLimitExcess"}
+        outcome["excess"] += 1
         overflowing = overflowGroups(roles, frames, maxOutfield)
+    outcome["remainingOverflowFrames"] = len(overflowing)
     return outcome

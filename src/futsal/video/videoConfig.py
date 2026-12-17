@@ -115,9 +115,11 @@ def clipTiming(settings, framesPerSecond):
     rules = team.get("trackRules")
     if rules is not None:
         # One crop per frame of a track, so the clean-crop run converts like a frame count.
-        original["splitMinVotes"] = rules["splitMinVotes"]
-        converted["splitMinVotes"] = framesAt(rules["splitMinVotes"], reference, framesPerSecond, 1)
-        team = {**team, "trackRules": {**rules, "splitMinVotes": converted["splitMinVotes"]}}
+        for key in ("splitMinVotes", "minOverflowFrames"):
+            original[key] = rules[key]
+            converted[key] = framesAt(rules[key], reference, framesPerSecond, 1)
+        team = {**team, "trackRules": {**rules, **{key: converted[key]
+                                                   for key in ("splitMinVotes", "minOverflowFrames")}}}
     return {"framesPerSecond": framesPerSecond, "referenceFramesPerSecond": reference,
             "reference": original, "clip": converted, "teamAssignment": team,
             "possession": {**possession, "holdFrames": converted["holdFrames"],

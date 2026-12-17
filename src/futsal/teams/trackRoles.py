@@ -114,7 +114,7 @@ def assignTracks(rows, votes, positions, court, teams, config):
     limits = None
     if rules is not None:
         # The names stay those of the parts before the limit, which only removes outfield parts.
-        limits = enforceTeamLimits(tracks, roles, votes, rows, names, rules["maxOutfieldPerTeam"])
+        limits = enforceTeamLimits(tracks, roles, votes, rows, rules["maxOutfieldPerTeam"], rules["minOverflowFrames"])
         assigned = rowRoles(tracks, roles, len(rows))
     classNames = [className(item, names) for item in assigned]
     partCounts = Counter(key[:2] for key in tracks)

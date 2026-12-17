@@ -1,7 +1,8 @@
 schemaVersion: 1
-# The frozen team assignment of teamAssignment.yaml with the track consistency rules. The rule values
-# were declared on 2026-12-16 from futsal rules and the observed failure modes, before any validation
-# measurement with them; do not tune them on validation matches.
+# The frozen team assignment of teamAssignment.yaml with appearance outliers and the track consistency
+# rules. Values were declared on 2026-12-16 and revised on 2026-12-17 after a public broadcast clip
+# (outside validation) showed that the leftover cluster can be half of a team, not the referees; no
+# validation measurement used them. Do not tune them on validation matches.
 featureKind: siglip
 reduction: umap
 umapComponents: 3
@@ -18,13 +19,19 @@ goalkeeperMaxShare: 0.25
 # Minimum projected members or side votes before a geometric rule is applied.
 minEvidence: 3
 matchIou: 0.5
+# Outfield detections whose cosine distance to their team's mean SigLIP embedding has a modified
+# z-score (0.6745 (d - median) / MAD over the team's clean outfield crops) above this value get no
+# team: the usual Iglewicz-Hoaglin cut-off, typically a referee inside a team cluster.
+appearanceOutliers:
+  modifiedZ: 3.5
 trackRules:
   # A track splits where its clean crops stay in another appearance cluster for this many crops
   # (0.5 s at 30 fps); the video analysis converts it to the clip frame rate.
   splitMinVotes: 15
-  # Parts mostly in a cluster that is neither team nor goalkeeper (typically referees) get no team.
-  foreignClusterUnassigned: true
   # Parts whose median position lies this far outside the court get no team (the homography margin).
   offCourtMarginMeters: 2.0
-  # Futsal fields five players per team, one of them the goalkeeper.
+  # Futsal fields five players per team, one of them the goalkeeper; the least typical parts go first.
   maxOutfieldPerTeam: 4
+  # Only a part over the limit in at least this many frames (0.5 s at 30 fps) loses its team, so brief
+  # excesses (substitutions, two tracks on one athlete around an ID switch) are tolerated.
+  minOverflowFrames: 15

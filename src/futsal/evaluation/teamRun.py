@@ -20,29 +20,40 @@ from futsal.training.trainingRun import snapshotCode, utcNow
 fractionFields = {"umapMinDistance", "goalkeeperZoneMin", "goalkeeperSideMin", "goalkeeperMaxShare", "matchIou"}
 integerFields = {"umapComponents", "umapNeighbors", "clusterCount", "seed", "minCleanCrops", "minEvidence"}
 homographyStatuses = ("verified", "minimal")
-trackRuleFields = {"splitMinVotes", "foreignClusterUnassigned", "offCourtMarginMeters", "maxOutfieldPerTeam"}
+trackRuleFields = {"splitMinVotes", "offCourtMarginMeters", "maxOutfieldPerTeam", "minOverflowFrames"}
+optionalBlocks = {"trackRules", "appearanceOutliers"}
 
 
 def checkTrackRules(rules):
     if not isinstance(rules, dict) or set(rules) != trackRuleFields:
         raise ValueError(f"trackRules must define exactly {sorted(trackRuleFields)}.")
-    if any(type(rules[key]) is not int or rules[key] < 1 for key in ("splitMinVotes", "maxOutfieldPerTeam")):
-        raise ValueError("splitMinVotes and maxOutfieldPerTeam must be positive integers.")
-    if type(rules["foreignClusterUnassigned"]) is not bool:
-        raise ValueError("foreignClusterUnassigned must be a boolean.")
+    if any(type(rules[key]) is not int or rules[key] < 1
+           for key in ("splitMinVotes", "maxOutfieldPerTeam", "minOverflowFrames")):
+        raise ValueError("splitMinVotes, maxOutfieldPerTeam and minOverflowFrames must be positive integers.")
     margin = rules["offCourtMarginMeters"]
     if type(margin) not in {int, float} or not math.isfinite(margin) or margin < 0:
         raise ValueError("offCourtMarginMeters must be a finite non-negative number.")
 
 
+def checkAppearanceOutliers(settings):
+    if not isinstance(settings, dict) or set(settings) != {"modifiedZ"}:
+        raise ValueError("appearanceOutliers must define exactly modifiedZ.")
+    value = settings["modifiedZ"]
+    if type(value) not in {int, float} or not math.isfinite(value) or value <= 0:
+        raise ValueError("appearanceOutliers modifiedZ must be a positive finite number.")
+
+
 def loadTeamAssignmentConfig(path):
-    """The team assignment settings; the optional trackRules block enables the track consistency rules."""
+    """The team assignment settings; optional blocks flag atypical outfield appearance (appearanceOutliers)
+    and enable the track consistency rules (trackRules)."""
     config, evidence = readYaml(Path(path))
-    if set(config) - {"trackRules"} != {"schemaVersion", "featureKind", "reduction", "homographyStatuses",
+    if set(config) - optionalBlocks != {"schemaVersion", "featureKind", "reduction", "homographyStatuses",
                                         "goalRadiusMeters"} | fractionFields | integerFields:
         raise ValueError("Unexpected or missing team assignment configuration fields.")
     if "trackRules" in config:
         checkTrackRules(config["trackRules"])
+    if "appearanceOutliers" in config:
+        checkAppearanceOutliers(config["appearanceOutliers"])
     if config["schemaVersion"] != 1:
         raise ValueError("Only team assignment schemaVersion 1 is supported.")
     if config["featureKind"] not in {"siglip", "colorHistogram"} or config["reduction"] not in {"umap", "none"}:
