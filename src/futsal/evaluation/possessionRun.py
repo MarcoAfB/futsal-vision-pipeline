@@ -59,7 +59,8 @@ def predictedAthletes(reference, prediction, labels, confidence):
     for item in prediction["detections"]:
         if item["className"] in athleteClasses and item["confidence"] >= confidence:
             label = labels.get((reference["recordId"], reference["segmentId"], item["trackId"]))
-            athletes.append(((item["box"], None if label is None else label["teamClass"][-1]), item["trackId"]))
+            team = label["teamClass"][-1] if label and label["teamClass"] else None
+            athletes.append(((item["box"], team), item["trackId"]))
     return athletes
 
 

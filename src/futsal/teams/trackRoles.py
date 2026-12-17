@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import numpy as np
 
 from futsal.teams.sideEvidence import courtSide, goalDistances, outfieldNames
+from futsal.teams.trackRules import enforceTeamLimits, splitTrack, unassignedParts
 
 
 def majority(values):
@@ -10,12 +11,20 @@ def majority(values):
     return min(counts, key=lambda value: (-counts[value], value))
 
 
-def trackGroups(rows, votes):
-    """Group detections by (segmentId, trackId); tracks without any embedded member stay unassigned."""
+def trackGroups(rows, votes, minVotes=None):
+    """Group detections by (segmentId, trackId, trackPart); tracks without any embedded member stay unassigned.
+
+    Without minVotes every track is a single part 0.
+    """
     groups = defaultdict(list)
     for index, row in enumerate(rows):
         groups[(row["segmentId"], row["trackId"])].append(index)
-    return {key: members for key, members in groups.items() if any(votes[index] for index in members)}
+    parts = {}
+    for key, members in groups.items():
+        if any(votes[index] for index in members):
+            pieces = [members] if minVotes is None else splitTrack(members, votes, rows, minVotes)
+            parts.update({(*key, part): piece for part, piece in enumerate(pieces)})
+    return parts
 
 
 def trackCandidate(members, votes, positions, court, config):
@@ -69,6 +78,20 @@ def trackRoles(tracks, votes, rows, keepers, demoted):
     return roles
 
 
+def rowRoles(tracks, roles, count):
+    assigned = [None] * count
+    for key, members in tracks.items():
+        for index in members:
+            assigned[index] = {**roles[key], "trackPart": key[2]}
+    return assigned
+
+
+def className(item, names):
+    if item is None or item["role"] == "unassigned":
+        return None
+    return f"outfieldPlayerTeam{names[item['team']]}" if item["role"] == "outfield" else f"goalkeeperTeam{item['side']}"
+
+
 def assignTracks(rows, votes, positions, court, teams, config):
     """Aggregate per-detection team votes and goalkeeper evidence over each track of one match.
 
@@ -76,21 +99,33 @@ def assignTracks(rows, votes, positions, court, teams, config):
     embedding (None otherwise) and positions their court positions (NaN when not projected).
     Rows of a track without an embedding inherit the track's label.
     """
-    tracks = trackGroups(rows, votes)
-    candidates = {key: candidate for key, members in tracks.items()
+    rules = config.get("trackRules")
+    tracks = trackGroups(rows, votes, rules and rules["splitMinVotes"])
+    unassigned = {} if rules is None else unassignedParts(tracks, votes, rows, positions, court, config)
+    eligible = {key: members for key, members in tracks.items() if key not in unassigned}
+    candidates = {key: candidate for key, members in eligible.items()
                   if (candidate := trackCandidate(members, votes, positions, court, config))}
-    keepers, demoted = acceptGoalkeepers(tracks, candidates, rows)
-    roles = trackRoles(tracks, votes, rows, keepers, demoted)
-    assigned = [roles.get((row["segmentId"], row["trackId"])) for row in rows]
+    keepers, demoted = acceptGoalkeepers(eligible, candidates, rows)
+    roles = trackRoles(eligible, votes, rows, keepers, demoted)
+    roles.update({key: {"role": "unassigned", "source": reason} for key, reason in unassigned.items()})
+    assigned = rowRoles(tracks, roles, len(rows))
     teamOf = np.array([item["team"] if item and item["role"] == "outfield" else -1 for item in assigned])
     names, namingSource, meanX = outfieldNames(teams, teamOf, positions, config["minEvidence"])
-    classNames = [None if item is None else f"outfieldPlayerTeam{names[item['team']]}"
-                  if item["role"] == "outfield" else f"goalkeeperTeam{item['side']}" for item in assigned]
-    decision = {"tracks": len(tracks), "teams": {str(team): names[team] for team in teams},
+    limits = None
+    if rules is not None:
+        # The names stay those of the parts before the limit, which only removes outfield parts.
+        limits = enforceTeamLimits(tracks, roles, votes, rows, names, rules["maxOutfieldPerTeam"])
+        assigned = rowRoles(tracks, roles, len(rows))
+    classNames = [className(item, names) for item in assigned]
+    partCounts = Counter(key[:2] for key in tracks)
+    decision = {"tracks": len(partCounts), "trackParts": len(tracks),
+                "splitTracks": sum(count > 1 for count in partCounts.values()),
+                "teams": {str(team): names[team] for team in teams},
                 "outfieldNaming": {"source": namingSource, "meanX": {str(team): value for team, value in meanX.items()}},
-                "goalkeeperTracks": [{"segmentId": key[0], "trackId": key[1], "members": len(tracks[key]),
-                                      **keepers[key]} for key in sorted(keepers)],
+                "goalkeeperTracks": [{"segmentId": key[0], "trackId": key[1], "trackPart": key[2],
+                                      "members": len(tracks[key]), **keepers[key]} for key in sorted(keepers)],
                 "demotedGoalkeeperTracks": len(demoted),
+                "unassignedParts": dict(Counter(unassigned.values())), "teamLimits": limits,
                 "inheritedDetections": sum(item is not None and not vote for item, vote in
                                            zip(assigned, votes, strict=True))}
     return assigned, classNames, decision
