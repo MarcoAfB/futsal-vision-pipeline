@@ -31,10 +31,19 @@ def parseLayers(value):
     return names
 
 
-def shortClass(teamClass):
+# Why a player has no team: a non-team cluster such as a referee, off the court, or over the team limit.
+reasonCodes = {"foreignCluster": "F", "offCourt": "O", "teamLimitExcess": "L"}
+
+
+def shortClass(teamClass, reason=None):
     if teamClass is None:
-        return "?"
+        return f"?{reasonCodes.get(reason, '')}"
     return f"GK {teamClass[-1]}" if teamClass.startswith("goalkeeper") else teamClass[-1]
+
+
+def playerLabel(labels, frame, item):
+    label = labels.get((frame["recordId"], frame["segmentId"], item["trackId"]), {})
+    return {"teamClass": label.get("teamClass"), "unassignedReason": label.get("unassignedReason")}
 
 
 def frameOverlays(frames, geometryRows, labels, possessionRows, observations, playerConfidence, ballConfidence):
@@ -46,8 +55,7 @@ def frameOverlays(frames, geometryRows, labels, possessionRows, observations, pl
             positions.setdefault(row["recordId"], []).append([row["courtXMeters"], row["courtYMeters"], row["teamClass"]])
     overlays = []
     for frame, geometry in zip(frames, geometryRows, strict=True):
-        players = [{"box": item["box"], "trackId": item["trackId"],
-                    "teamClass": labels.get((frame["recordId"], frame["segmentId"], item["trackId"]), {}).get("teamClass")}
+        players = [{"box": item["box"], "trackId": item["trackId"], **playerLabel(labels, frame, item)}
                    for item in frame["player"] if item["confidence"] >= playerConfidence]
         balls = [item for item in frame["ball"] if item["confidence"] >= ballConfidence]
         ball = max(balls, key=lambda item: item["confidence"]) if balls else None
@@ -77,8 +85,8 @@ def drawBoxes(image, overlay, scale):
         colour = classColours.get(player["teamClass"], classColours[None])
         width = max(2, round(3 * scale)) if player["trackId"] == overlay["possessorTrackId"] else max(1, round(2 * scale))
         cv2.rectangle(image, (x0, y0), (x1, y1), colour, width, cv2.LINE_AA)
-        outlinedText(image, f"{player['trackId']} {shortClass(player['teamClass'])}", (x0, max(12, y0 - 6)), scale,
-                     colour)
+        label = shortClass(player["teamClass"], player.get("unassignedReason"))
+        outlinedText(image, f"{player['trackId']} {label}", (x0, max(12, y0 - 6)), scale, colour)
 
 
 def drawBall(image, overlay, scale):

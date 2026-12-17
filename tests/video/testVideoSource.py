@@ -31,11 +31,15 @@ def testReservedVideoIsRefusedOutsidePermittedIntervals(syntheticClip):
 
 def testTimingConvertsFrameCountsThroughSeconds():
     settings = loadVideoConfig(Path("configs/video/videoAnalysis.yaml"))
-    assert clipTiming(settings, 30)["clip"] == {"holdFrames": 6, "switchFrames": 3, "maxGapFrames": 15}
-    assert clipTiming(settings, 25)["clip"] == {"holdFrames": 5, "switchFrames": 3, "maxGapFrames": 13}
+    assert clipTiming(settings, 30)["clip"] == {"holdFrames": 6, "switchFrames": 3, "maxGapFrames": 15,
+                                                "splitMinVotes": 15}
+    assert clipTiming(settings, 25)["clip"] == {"holdFrames": 5, "switchFrames": 3, "maxGapFrames": 13,
+                                                "splitMinVotes": 13}
     timing = clipTiming(settings, 60)
-    assert timing["clip"] == {"holdFrames": 12, "switchFrames": 6, "maxGapFrames": 30}
+    assert timing["clip"] == {"holdFrames": 12, "switchFrames": 6, "maxGapFrames": 30, "splitMinVotes": 30}
     assert timing["possession"]["framesPerSecond"] == 60 and timing["possession"]["switchFrames"] == 6
+    assert timing["teamAssignment"]["trackRules"]["splitMinVotes"] == 30
+    assert settings["teamAssignment"]["trackRules"]["splitMinVotes"] == 15
 
 
 def testReservedVideosMatchTheRegisteredTestMatches():

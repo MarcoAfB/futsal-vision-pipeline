@@ -97,13 +97,13 @@ def syntheticClip(tmp_path):
 
 @pytest.fixture
 def videoConfigPath(tmp_path):
-    """The shipped video configuration with a colour-histogram, two-cluster team assignment."""
-    team = yaml.safe_load(Path("configs/evaluation/teamAssignment.yaml").read_text(encoding="utf-8"))
+    """The shipped video configuration with its team rules and a colour-histogram, two-cluster assignment."""
+    video = yaml.safe_load(Path("configs/video/videoAnalysis.yaml").read_text(encoding="utf-8"))
+    team = yaml.safe_load(Path(video["configs"]["teamAssignment"]).read_text(encoding="utf-8"))
     team.update(featureKind="colorHistogram", reduction="none", clusterCount=2)
     teamPath = tmp_path / "configs" / "teamAssignment.yaml"
     teamPath.parent.mkdir()
     teamPath.write_text(yaml.safe_dump(team), encoding="utf-8")
-    video = yaml.safe_load(Path("configs/video/videoAnalysis.yaml").read_text(encoding="utf-8"))
     video["configs"]["teamAssignment"] = str(teamPath)
     path = tmp_path / "configs" / "videoAnalysis.yaml"
     path.write_text(yaml.safe_dump(video), encoding="utf-8")
