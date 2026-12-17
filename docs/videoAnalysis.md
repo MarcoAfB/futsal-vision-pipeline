@@ -22,7 +22,7 @@ copy the file, change the hashes and pass the copy with `--config`.
 | Players | generic player YOLO26m (`playerMixedMSeed44`), native BoT-SORT, ReID off | [tracking](tracking.md), `tracking.yaml` |
 | Court | landmark YOLO26m (`courtMAugmentationSeed44`), robust homography per frame | [homography](homography.md) |
 | Geometry | checked temporal fill and fixed-centre PTZ camera, policy `interpolatedCheckedPtzVerified` | [fill](homographyFill.md), [PTZ](ptzCamera.md) |
-| Teams | SigLIP torso embeddings, UMAP + KMeans, role rules, per-track aggregation and the track consistency rules | [team roles](teamRoles.md), `teamAssignmentRules.yaml` |
+| Teams | SigLIP torso embeddings, UMAP + KMeans, role rules, appearance outliers, per-track aggregation and the track consistency rules | [team roles](teamRoles.md), `teamAssignmentRules.yaml` |
 | Statistics | possession, positions, observed distance, heatmap zones, court zones, team shape | [possession](possession.md), [track distance](trackDistance.md), [heatmaps](heatmaps.md), [zones](courtZones.md), [team shape](teamShape.md) |
 
 Ball and court inference uses the minimal letterbox (`rect`) of the sealed validation
@@ -37,7 +37,8 @@ without enough verified projections, the names A and B are arbitrary (`none` in 
 
 The frozen frame counts refer to the 30 fps validation videos. They are converted through
 seconds to the frame rate of the clip, rounding half up: the possession hold (0.2 s) and switch
-(0.1 s), the maximum fill gap (0.5 s) and the clean-crop run that splits a track (0.5 s). `evaluation.json` records both values. Seconds use the
+(0.1 s), the maximum fill gap (0.5 s), the clean-crop run that splits a track (0.5 s) and the
+frames over the team limit before a part loses its team (0.5 s). `evaluation.json` records both values. Seconds use the
 container frame rate.
 
 ### Reserved test videos
@@ -74,7 +75,7 @@ nominal 40 x 20 m court is used.
 
 | Layer | Drawing |
 | --- | --- |
-| `boxes` | Player boxes coloured by team class (team A, team B, goalkeepers A/B, grey unlabelled) with track ID; a player without a team shows `?`, `?F` (non-team cluster, such as a referee), `?O` (off the court) or `?L` (over the team limit) |
+| `boxes` | Player boxes coloured by team class (team A, team B, goalkeepers A/B, grey unlabelled) with track ID; a player without a team shows `?`, `?A` (appearance atypical for their team, such as a referee), `?O` (off the court) or `?L` (over the team limit) |
 | `ball` | Ball circle and a marker over the player in possession |
 | `court` | Court lines of the homography used for positions: green own verified, cyan fill, magenta PTZ |
 | `landmarks` | Detected court landmarks, green inliers and red outliers |
