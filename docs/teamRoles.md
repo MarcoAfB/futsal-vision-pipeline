@@ -138,6 +138,51 @@ search for the best tracker. Track IDs are tracker output, not verified
 identities; no IDF1 or HOTA is implied. Tracking covers every validation frame of
 its cohort, while scoring uses the frames shared with the detailed references.
 
+## Track consistency rules
+
+A team assignment configuration may add a `trackRules` block. Without it, `track`
+is exactly the aggregation above. With it, the aggregation decides per **track
+part**, keyed by `(segmentId, trackId, trackPart)`, and applies three rules that
+follow futsal: one goalkeeper and at most four outfield players per team, and
+people who are not players (referees, bench) belong to no team.
+[teamAssignmentRules.yaml](../configs/evaluation/teamAssignmentRules.yaml) is the
+frozen configuration plus the rules. Its values were declared on 2026-12-16,
+before any validation measurement with them.
+
+1. **Split at a sustained appearance change.** Along a track, in frame order, the
+   clean crops form runs of equal cluster. A run of at least `splitMinVotes`
+   crops of another cluster than the current part starts a new part. Shorter runs
+   stay in the part around them, and unclean crops stay in the part they follow.
+   This separates the two athletes of a tracker ID switch, which would otherwise
+   share one label for the whole track.
+2. **Parts without a team.** A part gets role `unassigned`, class `None` and a
+   reason when:
+   - `foreignCluster` (if `foreignClusterUnassigned`): most of its clean votes come
+     from a cluster that is neither a team nor a goalkeeper and was merged into the
+     nearest team (`mergedNearestTeam`). Referees typically form such a group.
+   - `offCourt`: at least `minEvidence` detections are projected, and their median
+     position lies more than `offCourtMarginMeters` outside the court.
+
+   These parts are not goalkeeper candidates.
+3. **Team limit.** Rules 1–5 of the aggregation then run on the remaining parts,
+   and the outfield names are computed. While a frame holds more than
+   `maxOutfieldPerTeam` outfield parts of one team, the weakest part of such a
+   frame is taken out: the one with the fewest votes for its team, then the fewest
+   detections. If its main cluster is a goalkeeper cluster of the side named like
+   the team, and that side has no goalkeeper in any of its frames, it becomes that
+   goalkeeper (`teamLimitGoalkeeper`). Otherwise it stays without a team
+   (`teamLimitExcess`). The decision covers the whole part, and the names are not
+   recomputed afterwards.
+
+Track assignment rows add `trackPart` and `unassignedReason`; the decision adds
+`trackParts`, `splitTracks`, `unassignedParts` and `teamLimits` (frame-team pairs
+over the limit before the rule, goalkeepers and excess parts). Parts without a
+team are not scored as athletes. A real athlete left without a team therefore
+counts as missed, and a referee removed from a team is one false positive fewer.
+Downstream, such a player has no team: the possession state becomes
+`unlabelled` when they are nearest the ball, heatmaps count them in `all` and
+`unassigned`, and team shape leaves them out.
+
 ## Commands
 
 Install `--extra trainingGpu --extra teamFeatures` on the server and
@@ -196,4 +241,11 @@ evidence.
   accepted homographies (match 11) only the per-detection roles can mark a
   goalkeeper track.
 - Referees are not detector targets; any detected referee is assigned to a group
-  and counts as a false positive.
+  and counts as a false positive. The `foreignCluster` rule removes them only when
+  they form their own cluster; a referee inside a team or goalkeeper cluster keeps
+  that label, and a goalkeeper cluster that fails the goalkeeper rule loses its
+  team under the same rule.
+- Splitting needs the clusters to separate the athletes of an ID switch; an
+  appearance change of one athlete (lighting, occlusion) longer than
+  `splitMinVotes` also splits a track, without changing its team when the cluster
+  is the same team.
