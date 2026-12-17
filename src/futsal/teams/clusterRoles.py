@@ -3,7 +3,7 @@ from collections import Counter
 import numpy as np
 
 from futsal.teams.sideEvidence import courtSide, goalDistances, outfieldNames
-from futsal.teams.teamClustering import clusterFeatures
+from futsal.teams.teamClustering import atypicality, clusterFeatures
 
 
 def clusterEvidence(labels, positions, sideVotes, court, config):
@@ -78,6 +78,25 @@ def detectionRoles(labels, points, centers, recordIds, roles, teams):
     return assigned
 
 
+def markOutliers(features, clean, assigned, settings):
+    """Record each detection's distance to its team's appearance; flag atypical outfield detections.
+
+    With settings, an outfield detection whose modified z-score exceeds modifiedZ, such as a referee
+    inside a team cluster, gets no team (appearanceOutlier). Returns the number flagged, or None.
+    """
+    teamOf = np.array([item["teamVote"] for item in assigned])
+    reference = clean & np.array([item["role"] == "outfield" for item in assigned])
+    distance, score = atypicality(features, teamOf, reference)
+    flagged = 0
+    for item, value, z in zip(assigned, distance, score, strict=True):
+        item.update(teamDistance=float(value), modifiedZ=float(z))
+        if settings and item["role"] == "outfield" and z > settings["modifiedZ"]:
+            del item["team"]
+            item.update(role="unassigned", source="appearanceOutlier")
+            flagged += 1
+    return flagged if settings else None
+
+
 def assignMatch(features, clean, positions, sideVotes, recordIds, court, config):
     labels, centers, points = clusterFeatures(features, clean, config)
     evidence = clusterEvidence(labels, positions, sideVotes, court, config)
@@ -87,13 +106,15 @@ def assignMatch(features, clean, positions, sideVotes, recordIds, court, config)
         # The outfield team a detection would join; a track-level vote reads it for goalkeepers too.
         item["teamVote"] = item["team"] if item["role"] == "outfield" else nearestTeam(point, centers, teams)
         item["cluster"] = int(label)
+    outliers = markOutliers(features, clean, assigned, config.get("appearanceOutliers"))
     teamOf = np.array([item.get("team", -1) for item in assigned])
     names, namingSource, meanX = outfieldNames(teams, teamOf, positions, config["minEvidence"])
-    classNames = [f"outfieldPlayerTeam{names[item['team']]}" if item["role"] == "outfield"
-                  else f"goalkeeperTeam{item['side']}" for item in assigned]
+    classNames = [None if item["role"] == "unassigned" else f"outfieldPlayerTeam{names[item['team']]}"
+                  if item["role"] == "outfield" else f"goalkeeperTeam{item['side']}" for item in assigned]
     decision = {"clusters": {str(cluster): {**evidence[cluster], **roles[cluster]} for cluster in sorted(evidence)},
                 "teams": {str(team): names[team] for team in teams},
                 "outfieldNaming": {"source": namingSource, "meanX": {str(team): value for team, value in meanX.items()}},
                 "goalkeeperSides": sorted(role["side"] for role in roles.values() if role["role"] == "goalkeeper"),
-                "reassignedGoalkeepers": sum(item["source"] == "frameGoalkeeperLimit" for item in assigned)}
+                "reassignedGoalkeepers": sum(item["source"] == "frameGoalkeeperLimit" for item in assigned),
+                "appearanceOutliers": outliers}
     return labels, assigned, classNames, decision, teams

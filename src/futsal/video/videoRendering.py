@@ -31,8 +31,8 @@ def parseLayers(value):
     return names
 
 
-# Why a player has no team: a non-team cluster such as a referee, off the court, or over the team limit.
-reasonCodes = {"foreignCluster": "F", "offCourt": "O", "teamLimitExcess": "L"}
+# Why a player has no team: atypical appearance such as a referee, off the court, or over the team limit.
+reasonCodes = {"appearanceOutlier": "A", "offCourt": "O", "teamLimitExcess": "L"}
 
 
 def shortClass(teamClass, reason=None):
