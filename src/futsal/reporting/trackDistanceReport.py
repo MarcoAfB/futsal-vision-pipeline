@@ -37,6 +37,50 @@ def coverageValues(row, fills=()):
     ] + [counts.get(f"{status}Frames", 0) for status in fills]
 
 
+def percent(value):
+    return "N/A" if value is None else f"{100 * value:.1f}%"
+
+
+def metres(value):
+    return "N/A" if value is None else f"{value:.2f}"
+
+
+def accuracyValues(group):
+    raw, smoothed = group["raw"], group["smoothed"]
+    return [group["pairs"], metres(raw["median"]), metres(smoothed["median"]), metres(raw["p90"]),
+            metres(smoothed["p90"]), percent(raw["withinOneMeterShare"]), percent(smoothed["withinOneMeterShare"]),
+            group["gatedRaw"]["count"], metres(group["gatedRaw"]["median"])]
+
+
+def smoothingMarkdown(summary, state):
+    config, smoothing = state["configuration"], state["method"]["smoothing"]
+    lines = ["## Trajectory smoothing", "",
+             f"Each run of consecutive valid positions of a track is gated, then smoothed with a Savitzky-Golay "
+             f"filter of order {config['polynomialOrder']} over {config['windowFrames']} frames at "
+             f"{config['framesPerSecond']:g} fps. A position farther than {smoothing['gateRadiusMeters']:g} m "
+             f"({config['maxSpeedMetersPerSecond']:g} m/s over half a window) from the median of its window is an "
+             f"`implausiblePosition` and splits its run. Runs shorter than {config['minWindowFrames']} frames stay "
+             "raw. Distances above use the smoothed positions.", ""]
+    lines += markdownTable(["Match", "Smoothed positions", "Short-run positions", "Implausible positions"], [
+        [matchId, row["counts"].get("smoothedPositions", 0), row["counts"].get("shortFragmentPositions", 0),
+         row["positionExclusions"].get("implausiblePosition", 0)] for matchId, row in summary["byMatch"].items()
+    ])
+    headers = ["Pairs", "Raw median (m)", "Smoothed median (m)", "Raw p90 (m)", "Smoothed p90 (m)",
+               "Raw within 1 m", "Smoothed within 1 m", "Gated pairs", "Gated raw median (m)"]
+    accuracy = summary["accuracy"]
+    lines += ["### Position accuracy", "",
+              "Annotated athletes in frames with a verified reference homography are matched to tracked detections "
+              f"at IoU {smoothing['accuracyIou']:g}. The truth is the annotated foot projected through the reference "
+              "homography. Raw and smoothed errors are paired on the same detections; gated pairs keep only their "
+              "raw error.", ""]
+    lines += markdownTable(["Match", "Homography", *headers], [
+        ["All", "all", *accuracyValues(accuracy["all"])],
+        *[[matchId, status, *accuracyValues(group)] for matchId, match in accuracy["byMatch"].items()
+          for status, group in (("all", match["all"]), *match["byHomographyStatus"].items())],
+    ])
+    return lines
+
+
 def distanceMarkdown(summary, state):
     tracking, homography = (state["inputs"][key] for key in ("tracking", "homography"))
     method = state["method"]
@@ -67,8 +111,11 @@ def distanceMarkdown(summary, state):
         [row["matchId"], row["segmentId"], reason, count]
         for row in summary["bySegment"] for reason, count in row["positionExclusions"].items()
     ])
+    if "smoothing" in method:
+        lines += smoothingMarkdown(summary, state)
     lines += ["## Evidence", "", "- [Track distances](evidence/trackDistances.csv)",
               "- [Positions and steps](evidence/positions.csv)", "- [Coverage summary](evidence/summary.json)",
+              *(["- [Position accuracy](evidence/positionAccuracy.csv)"] if "smoothing" in method else []),
               "- [Evaluation metadata](evaluation.json)", "- [Evidence contract](evaluationContract.json)", "",
               "A blank distance means no step could be measured. Zero represents a measured trajectory with no "
               "displacement. Track position coverage divides valid positions by the inclusive span from the first "

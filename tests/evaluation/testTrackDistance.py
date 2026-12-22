@@ -238,9 +238,10 @@ def testPtzEstimatesComeBeforeFillsButNeverReplaceVerifiedFrames(distanceInputs,
 def testSmoothingGatesTheJumpSmoothsJitterAndMeasuresAccuracy(smoothingInputs, tmp_path):
     tracking, geometry = smoothingInputs
     raw, smoothed = tmp_path / "raw", tmp_path / "smoothed"
-    measureTrackDistance(tracking, "player_botsort", geometry, raw)
-    assert main(["measureTrackDistance", "--trackingDir", str(tracking), "--condition", "player_botsort",
-                 "--homographyEvaluationDir", str(geometry), "--outputDir", str(smoothed),
+    arguments = ["measureTrackDistance", "--trackingDir", str(tracking), "--condition", "player_botsort",
+                 "--homographyEvaluationDir", str(geometry)]
+    assert main([*arguments, "--outputDir", str(raw)]) == 0
+    assert main([*arguments, "--outputDir", str(smoothed),
                  "--smoothingConfig", "configs/evaluation/trajectorySmoothing.yaml"]) == 0
     state, _ = verifyEvaluation(smoothed)
     assert state["method"]["smoothing"]["gateRadiusMeters"] == 2.5
@@ -269,3 +270,9 @@ def testSmoothingGatesTheJumpSmoothsJitterAndMeasuresAccuracy(smoothingInputs, t
     assert accuracy["raw"]["median"] == pytest.approx(0.3)
     assert accuracy["smoothed"]["max"] < 0.11 and accuracy["smoothed"]["withinHalfMeterShare"] == 1
     assert len(csvRows(smoothed / "evidence/positionAccuracy.csv")) == 40
+    report = (smoothed / "report.md").read_text(encoding="utf-8")
+    assert "## Trajectory smoothing" in report and "| All | all | 39 | 0.30 |" in report
+    assert "## Trajectory smoothing" not in (raw / "report.md").read_text(encoding="utf-8")
+    replay = tmp_path / "replay"
+    assert main(["reportRun", "--evaluationDir", str(smoothed), "--outputDir", str(replay)]) == 0
+    assert (replay / "report.md").read_bytes() == (smoothed / "report.md").read_bytes()
