@@ -149,7 +149,8 @@ non-verified frames between verified ones.
 `estimatePtzHomography` estimates [fixed-centre PTZ camera homographies](docs/ptzCamera.md)
 for non-verified frames with two or more landmarks.
 `measureTrackDistance` estimates [observed athlete track distances](docs/trackDistance.md)
-from sealed tracking and homography evaluations on own validation clips.
+from sealed tracking and homography evaluations on own validation clips, optionally
+after [trajectory smoothing](docs/trackDistance.md#trajectory-smoothing).
 `buildHeatmaps` builds [team and trajectory court heatmaps](docs/heatmaps.md) and
 compares team occupancy with an annotation-derived reference.
 `measurePossession` measures [team ball possession](docs/possession.md) shares
