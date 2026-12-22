@@ -1,0 +1,15 @@
+# Temporal smoothing of athlete court positions per track.
+# Fixed on 2026-12-21 before any smoothed result; measured once with and without
+# smoothing on validation (decision rule in docs/trackDistance.md).
+schemaVersion: 1
+# Container frame rate of all nine own validation videos in the raw source inventory.
+framesPerSecond: 30
+# Savitzky-Golay window (0.5 s at 30 fps, the maxGapFrames of homographyFill.yaml).
+windowFrames: 15
+# Polynomial order of the Savitzky-Golay fit; 2 keeps constant acceleration within a window.
+polynomialOrder: 2
+# Runs of consecutive valid positions shorter than this stay unsmoothed.
+minWindowFrames: 5
+# Positions farther than maxSpeed x windowFrames / (2 x framesPerSecond) = 2.5 m from the
+# median of their window are implausible; above futsal peak sprint speed (about 8-9 m/s).
+maxSpeedMetersPerSecond: 10.0
