@@ -13,8 +13,10 @@ from futsal.evaluation.homographyMetrics import (
     positionPolicies,
     positionStatuses,
 )
+from futsal.evaluation.positionAccuracy import accuracyFields, accuracyRows, accuracySummary
 from futsal.evaluation.trackingRun import sealedTrackingEvidence
 from futsal.geometry.courtProjection import groundPoints, imageToCourt, insideCourt
+from futsal.geometry.trajectorySmoothing import gateRadiusMeters, loadSmoothingConfig, smoothTrack
 from futsal.reporting.researchReport import verifyEvaluation, writeCsv
 from futsal.training.trainingRun import snapshotCode, utcNow
 
@@ -24,6 +26,7 @@ trackFields = ("matchId", "sourceId", "segmentId", "internalCutsStatus", "trackI
 positionFields = (*trackFields, "recordId",
                   "frameIndex", "className", "confidence", "positionStatus", "courtXMeters",
                   "courtYMeters", "fragmentIndex", "stepDistanceMeters")
+smoothedPositionFields = (*positionFields, "rawCourtXMeters", "rawCourtYMeters", "smoothing")
 distanceFields = (*trackFields, "startFrame",
                   "endFrame", "spanFrames", "observations", "validPositions", "fragmentCount",
                   "measuredSteps", "positionCoverage", "observedDistanceMeters")
@@ -110,7 +113,31 @@ def measureTrajectory(observations):
             "observedDistanceMeters": math.fsum(steps) if steps else None}
 
 
-def measureTrajectories(selection, predictions, homographies, geometry, margin, confidence, policy="verified"):
+def framesWithValidPositions(tracks):
+    frames = defaultdict(set)
+    for (segmentId, _), track in tracks.items():
+        frames[segmentId].update(row["recordId"] for row in track if row["positionStatus"] == "valid")
+    return frames
+
+
+def applySmoothing(tracks, segments, config):
+    """Smooth every track and move gated positions from the valid counts to the exclusions."""
+    before = framesWithValidPositions(tracks)
+    for (segmentId, _), track in tracks.items():
+        segment = segments[segmentId]
+        gated = smoothTrack(track, config)
+        if gated:
+            segment["counts"]["validPositions"] -= gated
+            segment["positionExclusions"]["implausiblePosition"] += gated
+        for name in ("smoothed", "shortFragment"):
+            segment["counts"][f"{name}Positions"] += sum(row["smoothing"] == name for row in track)
+    after = framesWithValidPositions(tracks)
+    for segmentId, records in before.items():
+        segments[segmentId]["counts"]["framesWithPosition"] -= len(records - after[segmentId])
+
+
+def measureTrajectories(selection, predictions, homographies, geometry, margin, confidence, policy="verified",
+                        smoothing=None):
     segments = {row["segmentId"]: {**row, "counts": Counter(), "positionExclusions": Counter()}
                 for row in selection["segments"]}
     tracks = defaultdict(list)
@@ -143,6 +170,8 @@ def measureTrajectories(selection, predictions, homographies, geometry, margin, 
                 "courtXMeters": x, "courtYMeters": y,
             })
 
+    if smoothing is not None:
+        applySmoothing(tracks, segments, smoothing)
     observations, distances = [], []
     for (segmentId, _), track in sorted(tracks.items()):
         distance = measureTrajectory(track)
@@ -173,10 +202,14 @@ def coverageSummary(segments, geometry):
     return {"byMatch": matches, "bySegment": list(segments.values())}
 
 
-def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, outputDir, homographyPolicy="verified"):
+def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, outputDir, homographyPolicy="verified",
+                         smoothingConfigPath=None):
     startedAt = utcNow()
     trackingDir, homographyDir = Path(trackingDir).resolve(), Path(homographyEvaluationDir).resolve()
-    outputDir = validateResearchOutput(outputDir, [trackingDir, homographyDir])
+    protected = [] if smoothingConfigPath is None else [Path(smoothingConfigPath)]
+    outputDir = validateResearchOutput(outputDir, [trackingDir, homographyDir], protected)
+    smoothing, smoothingEvidence = (None, None) if smoothingConfigPath is None else loadSmoothingConfig(
+        smoothingConfigPath)
     tracking, selected, predictions, protocol = sealedTrackingEvidence(trackingDir, condition)
     if not tracking["tracked"] or not athleteClasses.intersection(tracking["classes"]):
         raise ValueError("Track distance requires a tracker condition with track IDs and athlete classes.")
@@ -190,7 +223,7 @@ def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, output
     margin = homography["configuration"]["courtMarginMeters"]
     confidence = protocol["operationalConfidence"]
     positions, distances, summary = measureTrajectories(selected, predictions, aligned, geometry, margin, confidence,
-                                                        homographyPolicy)
+                                                        homographyPolicy, smoothing)
     state = {"schemaVersion": 1, "kind": "trackDistance", "status": "completed", "startedAt": startedAt,
              "purpose": "observedTrackDistance", "selection": "sealedValidation", "testEvaluated": False,
              "inputs": {"tracking": tracking, "homography": {"directory": str(homographyDir),
@@ -199,12 +232,23 @@ def measureTrackDistance(trackingDir, condition, homographyEvaluationDir, output
                         "homographyStatuses": list(positionPolicies[homographyPolicy]),
                         "courtMarginMeters": margin, "bottomBorderTolerancePixels": bottomBorderTolerancePixels,
                         "frameStep": 1}}
+    accuracy = None
+    if smoothing is not None:
+        accuracy = accuracyRows(selected["references"], predictions, aligned, positions, confidence,
+                                protocol["operationalIou"], homographyPolicy)
+        summary["accuracy"] = accuracySummary(accuracy)
+        state.update(configuration=smoothing, configurationEvidence=smoothingEvidence)
+        state["method"]["smoothing"] = {"gateRadiusMeters": gateRadiusMeters(smoothing),
+                                        "accuracyIou": protocol["operationalIou"],
+                                        "accuracyTruth": "annotatedFootThroughVerifiedReferenceHomography"}
     with stagedDirectory(outputDir, trackingDir, [homographyDir]) as stage:
         evidence = stage / "evidence"
         evidence.mkdir()
         state["code"] = snapshotCode(evidence)
-        writeCsv(evidence / "positions.csv", positions, positionFields)
+        writeCsv(evidence / "positions.csv", positions, positionFields if smoothing is None else smoothedPositionFields)
         writeCsv(evidence / "trackDistances.csv", distances, distanceFields)
+        if accuracy is not None:
+            writeCsv(evidence / "positionAccuracy.csv", accuracy, accuracyFields)
         writeJson(evidence / "summary.json", summary)
         sealEvaluation(stage, state)
     return state

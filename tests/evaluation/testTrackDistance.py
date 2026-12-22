@@ -1,4 +1,5 @@
 import csv
+import math
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,38 @@ def homography(status="verified", matrix=None):
     return {"status": status, "courtToImage": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] if matrix is None else matrix}
 
 
+def sealTracking(tracking, references, detections, segmentNames, operationalIou=None):
+    selection = {"classes": ["player", "ball"], "taskId": "ballPlayer", "references": references,
+                 "segments": [{"segmentId": name, "matchId": "match01", "internalCutsStatus": "pending"}
+                              for name in segmentNames]}
+    conditions = []
+    for condition, tracker in (("player_botsort", "botsort"), ("player_detector", "detector")):
+        path = Path("evidence/conditions") / condition
+        (tracking / path).mkdir(parents=True)
+        predictions = [{**ref, "detections": items if tracker == "botsort" else [
+            {key: value for key, value in item.items() if key != "trackId"} for item in items]}
+            for ref, items in zip(references, detections, strict=True)]
+        writeJsonLines(tracking / path / "predictions.jsonl", predictions)
+        conditions.append({"conditionId": condition, "tracker": tracker, "status": "completed",
+                           "label": "player", "evidenceDirectory": path.as_posix()})
+    writeJson(tracking / "evidence/selection.json", selection)
+    protocol = {"detectorConfidence": 0.1, "operationalConfidence": 0.25, "maxDetections": 300}
+    if operationalIou is not None:
+        protocol["operationalIou"] = operationalIou
+    sealEvaluation(tracking, {"kind": "trackingComparison", "status": "completed", "testEvaluated": False,
+                              "selectionEvidence": selection, "campaignId": "campaign", "conditions": conditions,
+                              "models": {"player": {"checkpointSha256": "checkpoint"}}, "protocol": protocol})
+
+
+def sealGeometry(geometry, rows):
+    (geometry / "evidence").mkdir(parents=True)
+    writeJsonLines(geometry / "evidence/frames.jsonl", rows)
+    sealEvaluation(geometry, {"kind": "homographyEvaluation", "status": "completed", "testEvaluated": False,
+                              "configuration": {"courtMarginMeters": 2},
+                              "courtGeometry": {"defaultDimensions": {"length": 40, "width": 20},
+                                                "defaultSource": "nominalDefault", "matchDimensions": {}}})
+
+
 @pytest.fixture
 def distanceInputs(tmp_path, monkeypatch):
     monkeypatch.setattr("futsal.evaluation.trackDistance.snapshotCode", lambda _: {"files": []})
@@ -44,35 +77,28 @@ def distanceInputs(tmp_path, monkeypatch):
         [player(1, 20, 9), player(3, 11, 14)],
         [player(1, 20, 11)],
     ]
-    selection = {"classes": ["player", "ball"], "taskId": "ballPlayer", "references": references,
-                 "segments": [{"segmentId": name, "matchId": "match01", "internalCutsStatus": "pending"}
-                              for name in ("first", "second")]}
-    conditions = []
-    for condition, tracker in (("player_botsort", "botsort"), ("player_detector", "detector")):
-        path = Path("evidence/conditions") / condition
-        (tracking / path).mkdir(parents=True)
-        predictions = [{**ref, "detections": items if tracker == "botsort" else [
-            {key: value for key, value in item.items() if key != "trackId"} for item in items]}
-            for ref, items in zip(references, detections, strict=True)]
-        writeJsonLines(tracking / path / "predictions.jsonl", predictions)
-        conditions.append({"conditionId": condition, "tracker": tracker, "status": "completed",
-                           "label": "player", "evidenceDirectory": path.as_posix()})
-    writeJson(tracking / "evidence/selection.json", selection)
-    sealEvaluation(tracking, {"kind": "trackingComparison", "status": "completed", "testEvaluated": False,
-                              "selectionEvidence": selection, "campaignId": "campaign", "conditions": conditions,
-                              "models": {"player": {"checkpointSha256": "checkpoint"}},
-                              "protocol": {"detectorConfidence": 0.1, "operationalConfidence": 0.25,
-                                           "maxDetections": 300}})
-
-    (geometry / "evidence").mkdir(parents=True)
+    sealTracking(tracking, references, detections, ("first", "second"))
     statuses = {6: "minimal", 7: "rejected"}
-    rows = [{**ref, "prediction": homography(statuses.get(ref["frameIndex"], "verified"))}
-            for ref in references if ref["frameIndex"] != 2]
-    writeJsonLines(geometry / "evidence/frames.jsonl", rows)
-    sealEvaluation(geometry, {"kind": "homographyEvaluation", "status": "completed", "testEvaluated": False,
-                              "configuration": {"courtMarginMeters": 2},
-                              "courtGeometry": {"defaultDimensions": {"length": 40, "width": 20},
-                                                "defaultSource": "nominalDefault", "matchDimensions": {}}})
+    sealGeometry(geometry, [{**ref, "prediction": homography(statuses.get(ref["frameIndex"], "verified"))}
+                            for ref in references if ref["frameIndex"] != 2])
+    return tracking, geometry
+
+
+@pytest.fixture
+def smoothingInputs(tmp_path, monkeypatch):
+    """One 40-frame track: steady 0.5 m steps, +/-0.3 m lateral jitter, and a 5 m homography jump at frame 20."""
+    monkeypatch.setattr("futsal.evaluation.trackDistance.snapshotCode", lambda _: {"files": []})
+    tracking, geometry = tmp_path / "tracking", tmp_path / "homography"
+    references = []
+    for frame in range(40):
+        x = 2 + 0.5 * frame
+        target = {"annotationIndex": 0, "classId": 0, "className": "player", "box": [x - 1, 8, x + 1, 10]}
+        references.append({**reference(frame), "segmentId": "first", "targets": [target]})
+    detections = [[player(1, 2 + 0.5 * frame, 10 + 0.3 * (-1) ** frame)] for frame in range(40)]
+    sealTracking(tracking, references, detections, ("first",), operationalIou=0.5)
+    shifted = [[1, 0, 5], [0, 1, 0], [0, 0, 1]]
+    sealGeometry(geometry, [{**ref, "prediction": homography(matrix=shifted if ref["frameIndex"] == 20 else None),
+                             "reference": homography()} for ref in references])
     return tracking, geometry
 
 
@@ -207,3 +233,39 @@ def testPtzEstimatesComeBeforeFillsButNeverReplaceVerifiedFrames(distanceInputs,
                          "ptzVerifiedInterpolatedChecked": ("2.0", "9.5", "5.0"),
                          "interpolatedCheckedPtzVerified": ("2.0", "9.5", "10.0")}
     assert (counts["ptzVerifiedFrames"], counts["interpolatedCheckedFrames"]) == (1, 1)
+
+
+def testSmoothingGatesTheJumpSmoothsJitterAndMeasuresAccuracy(smoothingInputs, tmp_path):
+    tracking, geometry = smoothingInputs
+    raw, smoothed = tmp_path / "raw", tmp_path / "smoothed"
+    measureTrackDistance(tracking, "player_botsort", geometry, raw)
+    assert main(["measureTrackDistance", "--trackingDir", str(tracking), "--condition", "player_botsort",
+                 "--homographyEvaluationDir", str(geometry), "--outputDir", str(smoothed),
+                 "--smoothingConfig", "configs/evaluation/trajectorySmoothing.yaml"]) == 0
+    state, _ = verifyEvaluation(smoothed)
+    assert state["method"]["smoothing"]["gateRadiusMeters"] == 2.5
+    assert state["configuration"]["windowFrames"] == 15
+    assert not (raw / "evidence/positionAccuracy.csv").exists()
+    assert "smoothing" not in csvRows(raw / "evidence/positions.csv")[0]
+
+    positions = {int(row["frameIndex"]): row for row in csvRows(smoothed / "evidence/positions.csv")}
+    assert positions[20]["positionStatus"] == "implausiblePosition"
+    assert (positions[20]["courtXMeters"], float(positions[20]["rawCourtXMeters"])) == ("", 7.0)
+    assert {positions[frame]["smoothing"] for frame in positions if frame != 20} == {"smoothed"}
+    assert all(abs(float(row["courtYMeters"]) - 10) < 0.11 for frame, row in positions.items() if frame != 20)
+
+    rawTrack, smoothedTrack = (csvRows(root / "evidence/trackDistances.csv")[0] for root in (raw, smoothed))
+    assert (rawTrack["measuredSteps"], smoothedTrack["measuredSteps"]) == ("39", "37")
+    assert float(smoothedTrack["observedDistanceMeters"]) == pytest.approx(18.5, rel=0.01)
+    assert float(rawTrack["observedDistanceMeters"]) > 25
+    summary = readJson(smoothed / "evidence/summary.json")
+    counts = summary["byMatch"]["match01"]["counts"]
+    assert (counts["validPositions"], counts["framesWithPosition"], counts["smoothedPositions"]) == (39, 39, 39)
+    assert summary["byMatch"]["match01"]["positionExclusions"] == {"implausiblePosition": 1}
+
+    accuracy = summary["accuracy"]["all"]
+    assert (accuracy["pairs"], accuracy["gatedRaw"]["count"]) == (39, 1)
+    assert accuracy["gatedRaw"]["max"] == pytest.approx(math.hypot(5, 0.3))
+    assert accuracy["raw"]["median"] == pytest.approx(0.3)
+    assert accuracy["smoothed"]["max"] < 0.11 and accuracy["smoothed"]["withinHalfMeterShare"] == 1
+    assert len(csvRows(smoothed / "evidence/positionAccuracy.csv")) == 40

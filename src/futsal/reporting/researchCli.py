@@ -58,6 +58,8 @@ def addResearchCommands(commands):
         distance.add_argument(f"--{name}", type=Path, required=True)
     distance.add_argument("--condition", required=True)
     distance.add_argument("--homographyPolicy", choices=policyNames, default="verified", help=policyHelp)
+    distance.add_argument("--smoothingConfig", type=Path,
+                          help="Trajectory smoothing configuration; adds smoothed positions and position accuracy.")
 
     heatmaps = commands.add_parser("buildHeatmaps",
                                    help="Build team and track court heatmaps from sealed validation evidence.")
@@ -206,7 +208,7 @@ def handleResearchCommand(arguments):
         from futsal.evaluation.trackDistance import measureTrackDistance
 
         measureTrackDistance(arguments.trackingDir, arguments.condition, arguments.homographyEvaluationDir,
-                             arguments.outputDir, arguments.homographyPolicy)
+                             arguments.outputDir, arguments.homographyPolicy, arguments.smoothingConfig)
         path = renderReport(arguments.outputDir)
         print(f"Track distances: {path}")
         return 0
